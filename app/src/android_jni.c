@@ -63,6 +63,27 @@ void android_jni_capture_sync(bool recording_enabled,
     if (attached) (*vm)->DetachCurrentThread(vm);
 }
 
+static int s_cap_mode = 0;
+static long long s_cap_from_ms = 0;
+static long long s_cap_to_ms = 0;
+
+static long long android_jni_cap_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+/* While a kill screenshot is about to be taken, the HUD (stats, leaderboard,
+   minimap) is forced hidden ("Take normal") or shown ("Take with HUD") for a
+   short window around the capture, then goes back to the player's own state. */
+int android_jni_capture_hud_override(void) {
+    if (s_cap_mode == 0) return 0;
+    long long now = android_jni_cap_now_ms();
+    if (now >= s_cap_from_ms && now <= s_cap_to_ms) return s_cap_mode;
+    if (now > s_cap_to_ms) s_cap_mode = 0;
+    return 0;
+}
+
 void android_jni_capture_confirmed_kill(void) {
     if (!g_android_app || !g_android_app->activity ||
         !g_android_app->activity->vm || !g_android_app->activity->clazz)
@@ -79,10 +100,18 @@ void android_jni_capture_confirmed_kill(void) {
     jclass cls = (*env)->GetObjectClass(env, g_android_app->activity->clazz);
     if (cls && !(*env)->ExceptionCheck(env)) {
         jmethodID mid = (*env)->GetStaticMethodID(
-            env, cls, "onConfirmedKill", "(Landroid/app/Activity;)V");
-        if (mid && !(*env)->ExceptionCheck(env))
-            (*env)->CallStaticVoidMethod(
+            env, cls, "onConfirmedKill", "(Landroid/app/Activity;)I");
+        if (mid && !(*env)->ExceptionCheck(env)) {
+            /* Kotlin returns 0 = off, 1 = take normal, 2 = take with HUD */
+            jint mode = (*env)->CallStaticIntMethod(
                 env, cls, mid, g_android_app->activity->clazz);
+            if (!(*env)->ExceptionCheck(env) && (mode == 1 || mode == 2)) {
+                long long now = android_jni_cap_now_ms();
+                s_cap_mode = (int)mode;
+                s_cap_from_ms = now + 90;
+                s_cap_to_ms = now + 400;
+            }
+        }
     }
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (cls) (*env)->DeleteLocalRef(env, cls);
@@ -206,6 +235,61 @@ bool android_jni_request_custom_background(void) {
 }
 
 extern void twindow_android_set_orientation_mode(int mode);
+
+bool android_jni_get_kill_screenshot(void) {
+    if (!g_android_app || !g_android_app->activity ||
+        !g_android_app->activity->vm || !g_android_app->activity->clazz)
+        return false;
+    JavaVM* vm = g_android_app->activity->vm;
+    JNIEnv* env = NULL;
+    bool attached = false;
+    jint status = (*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return false;
+        attached = true;
+    } else if (status != JNI_OK || !env) return false;
+
+    bool on = false;
+    jclass cls = (*env)->GetObjectClass(env, g_android_app->activity->clazz);
+    if (cls && !(*env)->ExceptionCheck(env)) {
+        jmethodID mid = (*env)->GetStaticMethodID(
+            env, cls, "isKillScreenshotEnabled", "(Landroid/app/Activity;)Z");
+        if (mid && !(*env)->ExceptionCheck(env))
+            on = (*env)->CallStaticBooleanMethod(
+                     env, cls, mid, g_android_app->activity->clazz) == JNI_TRUE;
+    }
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); on = false; }
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    if (attached) (*vm)->DetachCurrentThread(vm);
+    return on;
+}
+
+void android_jni_set_kill_screenshot(bool enabled) {
+    if (!g_android_app || !g_android_app->activity ||
+        !g_android_app->activity->vm || !g_android_app->activity->clazz)
+        return;
+    JavaVM* vm = g_android_app->activity->vm;
+    JNIEnv* env = NULL;
+    bool attached = false;
+    jint status = (*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return;
+        attached = true;
+    } else if (status != JNI_OK || !env) return;
+
+    jclass cls = (*env)->GetObjectClass(env, g_android_app->activity->clazz);
+    if (cls && !(*env)->ExceptionCheck(env)) {
+        jmethodID mid = (*env)->GetStaticMethodID(
+            env, cls, "setKillScreenshotEnabled", "(Landroid/app/Activity;Z)V");
+        if (mid && !(*env)->ExceptionCheck(env))
+            (*env)->CallStaticVoidMethod(
+                env, cls, mid, g_android_app->activity->clazz,
+                enabled ? JNI_TRUE : JNI_FALSE);
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    if (attached) (*vm)->DetachCurrentThread(vm);
+}
 
 int android_jni_get_screen_orientation_mode(void) {
     if (!g_android_app || !g_android_app->activity ||
@@ -591,6 +675,32 @@ void android_jni_open_audio_settings(void) {
     if (cls && !(*env)->ExceptionCheck(env)) {
         jmethodID mid = (*env)->GetStaticMethodID(
             env, cls, "openAudioSettings", "(Landroid/app/Activity;)Z");
+        if (mid && !(*env)->ExceptionCheck(env))
+            (*env)->CallStaticBooleanMethod(
+                env, cls, mid, g_android_app->activity->clazz);
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    if (attached) (*vm)->DetachCurrentThread(vm);
+}
+
+void android_jni_open_screenshots(void) {
+    if (!g_android_app || !g_android_app->activity ||
+        !g_android_app->activity->vm || !g_android_app->activity->clazz)
+        return;
+    JavaVM* vm = g_android_app->activity->vm;
+    JNIEnv* env = NULL;
+    bool attached = false;
+    jint status = (*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return;
+        attached = true;
+    } else if (status != JNI_OK || !env) return;
+
+    jclass cls = (*env)->GetObjectClass(env, g_android_app->activity->clazz);
+    if (cls && !(*env)->ExceptionCheck(env)) {
+        jmethodID mid = (*env)->GetStaticMethodID(
+            env, cls, "openScreenshots", "(Landroid/app/Activity;)Z");
         if (mid && !(*env)->ExceptionCheck(env))
             (*env)->CallStaticBooleanMethod(
                 env, cls, mid, g_android_app->activity->clazz);

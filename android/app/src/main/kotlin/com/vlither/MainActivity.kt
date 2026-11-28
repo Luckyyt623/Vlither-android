@@ -27,7 +27,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val TAG               = "VlitherMain"
-        private const val CURRENT_VERSION   = "4.8.4"
+        private const val CURRENT_VERSION   = "4.8.5"
         private const val VERSION_URL       = "https://raw.githubusercontent.com/Luckyyt623/Vlither_android/main/version.txt"
         private const val DOWNLOAD_URL_FILE = "https://raw.githubusercontent.com/Luckyyt623/Vlither_android/main/download_url.txt"
 
@@ -261,20 +261,29 @@ class MainActivity : Activity() {
 
     private fun showChangelog() {
         val message = """
-Vlither 4.8.4 
+Vlither Android 4.8.5
 
-- Now you can open settings and control in game just press "O" for settings and "C" for controls
-- you can load all private tags that only visible to you 
-- Whenever you apply for tag that will save on tag page (In NTL tag) 
-- in game chat remove that top 2 NTL and Vlither button for clear visibility now just type"/NTL" to switch to NTL chat and "/Vlither" for Vlither chat.
-- You can make highlighted Battledome ring, by default it on you can off it from settings>gernal slide scroll down at bottom.
-(This only works in some Battledome)
+New Features & Improvements
+
+- Added Ultra Low Graphics mode for better performance.
+- Screenshot on Kill now has a dedicated page.
+- Added two screenshot capture options:
+  - Without HUD
+  - With HUD
+- Added a dedicated page for Battledomes.
+- NTL teammates' names are now displayed correctly on the chat page.
+- Restored original skins (e.g. One Eye).
+- Upgraded Snakey Rain with multiple new customization options.
+
+Bug Fixes
+
+- Fixed a crash issue that occurred when a player reached 1M score.
 
 Changes by Insane.
         """.trimIndent()
 
         android.app.AlertDialog.Builder(this)
-            .setTitle("What's New in v4.8.4")
+            .setTitle("What's New in v4.8.5")
             .setMessage(message)
             .setPositiveButton("Got it") { dialog, _ -> dialog.dismiss() }
             .show()

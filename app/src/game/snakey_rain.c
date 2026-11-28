@@ -17,9 +17,10 @@
 #define SR_VERSION_MAJOR 6
 #define SR_VERSION_MINOR 36
 #define SR_SPAWN_MAX 512
+#define SR_MAX_CHARS 16
 
 typedef struct sr_writer {
-  uint8_t data[768];
+  uint8_t data[2048];
   size_t len;
 } sr_writer;
 
@@ -38,12 +39,12 @@ typedef struct sr_state {
   int account_max_bots;
   int desired_max_bots;
   double last_position_send;
+  double last_mouse_send;
+  double last_keepalive_send;
   struct mg_mgr mgr;
   struct mg_connection *connection;
   char username[64];
   char password[64];
-  char bot_name[25];
-  char bot_skin[128];
   char status[96];
   char direction[48];
   char message[160];
@@ -52,6 +53,28 @@ typedef struct sr_state {
 } sr_state;
 
 static sr_state S;
+
+static const int SR_ALL_MODES[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14};
+
+static const char *sr_mode_name(int mode) {
+  switch (mode) {
+    case 1: return "Follow";
+    case 2: return "Unfollow";
+    case 3: return "Random";
+    case 4: return "Straight";
+    case 5: return "Copy";
+    case 6: return "Follow Mouse";
+    case 7: return "Unfollow Mouse";
+    case 8: return "Rain";
+    case 9: return "Tornado";
+    case 10: return "Circle CW";
+    case 11: return "Circle CCW";
+    case 12: return "Target";
+    case 13: return "Heart";
+    case 14: return "Wigwag";
+    default: return "Follow";
+  }
+}
 
 static void sr_local_chat(const char *text) {
   if (!text || !text[0]) return;
@@ -79,6 +102,15 @@ static bool sr_put_u16(sr_writer *w, unsigned value) {
   if (!w || w->len + 2 > sizeof w->data) return false;
   w->data[w->len++] = (uint8_t)(value & 255u);
   w->data[w->len++] = (uint8_t)((value >> 8) & 255u);
+  return true;
+}
+
+static bool sr_put_f64(sr_writer *w, double value) {
+  if (!w || w->len + 8 > sizeof w->data) return false;
+  uint64_t bits = 0;
+  memcpy(&bits, &value, 8);
+  for (int i = 0; i < 8; ++i)
+    w->data[w->len++] = (uint8_t)((bits >> (i * 8)) & 0xFFu);
   return true;
 }
 
@@ -127,42 +159,87 @@ static void sr_send_login(void) {
   sr_send_writer(&w, true);
 }
 
-static void sr_send_character(void) {
-  const char *name = S.bot_name[0] ? S.bot_name : "SnakeyRain";
-  const char *skin = S.bot_skin[0] ? S.bot_skin :
+static void sr_send_character(tenv *env) {
+  user_settings *us = (env && env->usr) ? &env->usr->usrs : NULL;
+  const char *def_skin =
       "uuuuuuuauuuuuuaauuuuuaaauuuuaaaauuuaaaaauuaaaaaauaaaaaaa"
       "uuaaaaaauuuaaaaauuuuaaaauuuuuaaauuuuuuaa";
   sr_writer w = {0};
   sr_put_u8(&w, 'c');
   sr_put_u8(&w, SR_VERSION_MAJOR);
   sr_put_u8(&w, SR_VERSION_MINOR);
-  sr_put_u8(&w, 1);
-  sr_put_string8(&w, name);
-  sr_put_string8(&w, skin);
-  sr_put_string8(&w, "12");
-  sr_put_u8(&w, 11);
-  sr_put_string8(&w, "");
+
+  int count = 0;
+  if (us && us->sr_char_count > 0) {
+    int n = us->sr_char_count;
+    if (n > SR_MAX_CHARS) n = SR_MAX_CHARS;
+    for (int i = 0; i < n; ++i)
+      if (!us->sr_chars[i].disabled) count++;
+  }
+
+  if (!us || count == 0) {
+    const char *name = (us && us->sr_chars[0].name[0]) ? us->sr_chars[0].name : "SnakeyRain";
+    const char *skin = (us && us->sr_chars[0].skin[0]) ? us->sr_chars[0].skin : def_skin;
+    sr_put_u8(&w, 1);
+    sr_put_string8(&w, name);
+    sr_put_string8(&w, skin);
+    sr_put_string8(&w, "12");
+    sr_put_u8(&w, 11);
+    sr_put_string8(&w, "");
+  } else {
+    int n = us->sr_char_count;
+    if (n > SR_MAX_CHARS) n = SR_MAX_CHARS;
+    sr_put_u8(&w, (unsigned)count);
+    for (int i = 0; i < n; ++i) {
+      if (us->sr_chars[i].disabled) continue;
+      const char *name = us->sr_chars[i].name[0] ? us->sr_chars[i].name : "SnakeyRain";
+      const char *skin = us->sr_chars[i].skin[0] ? us->sr_chars[i].skin : def_skin;
+      char tag_buf[16];
+      snprintf(tag_buf, sizeof tag_buf, "%d", us->sr_chars[i].tag);
+      int cosmetic = us->sr_chars[i].cosmetic;
+      if (cosmetic < 0) cosmetic = 0;
+      if (cosmetic > 255) cosmetic = 255;
+      sr_put_string8(&w, name);
+      sr_put_string8(&w, skin);
+      sr_put_string8(&w, tag_buf);
+      sr_put_u8(&w, (unsigned)cosmetic);
+      sr_put_string8(&w, us->sr_chars[i].hash);
+    }
+  }
   sr_send_writer(&w, false);
 }
 
-static void sr_send_tuning(void) {
+static void sr_send_tuning(tenv *env) {
+  user_settings *us = (env && env->usr) ? &env->usr->usrs : NULL;
+  int t_size = us ? us->sr_tornado_size : 2000;
+  int t_sep = us ? us->sr_tornado_separation : 800;
+  int t_ang = us ? us->sr_tornado_final_ang : 90;
+  float c_roc = us ? us->sr_circle_roc : 0.5f;
+  int c_dir = us ? us->sr_circle_rot_dir : 1;
+  int w_per = us ? us->sr_wigwag_period : 2000;
+  int w_amp = us ? us->sr_wigwag_amplitude : 45;
+  int r_rate = us ? us->sr_random_rate : 1000;
+  bool ev_on = us ? us->sr_evolve_enabled : false;
+  int ev_time = us ? us->sr_evolve_time : 30;
+  int ev_bots = us ? us->sr_evolve_bots : 1;
+
   sr_writer w = {0};
   sr_put_u8(&w, 'T');
-  sr_put_u16(&w, 2000);
-  sr_put_u16(&w, 800);
-  sr_put_u8(&w, 90);
-  sr_put_u16(&w, 50);
-  sr_put_u8(&w, 1);
-  sr_put_u16(&w, 2000);
-  sr_put_u8(&w, 45);
-  sr_put_u16(&w, 1000);
+  sr_put_u16(&w, (unsigned)t_size);
+  sr_put_u16(&w, (unsigned)t_sep);
+  sr_put_u8(&w, (unsigned)t_ang);
+  sr_put_u16(&w, (unsigned)lroundf(c_roc * 100.0f));
+  sr_put_u8(&w, (unsigned)(c_dir ? 1 : 0));
+  sr_put_u16(&w, (unsigned)w_per);
+  sr_put_u8(&w, (unsigned)w_amp);
+  sr_put_u16(&w, (unsigned)r_rate);
   sr_send_writer(&w, false);
 
   sr_writer evolve = {0};
   sr_put_u8(&evolve, 'E');
-  sr_put_u8(&evolve, 0);
-  sr_put_u16(&evolve, 30);
-  sr_put_u8(&evolve, 1);
+  sr_put_u8(&evolve, ev_on ? 1 : 0);
+  sr_put_u16(&evolve, (unsigned)ev_time);
+  sr_put_u8(&evolve, (unsigned)ev_bots);
   sr_send_writer(&evolve, false);
 }
 
@@ -204,9 +281,37 @@ static void sr_send_origin(tenv *env) {
   sr_send_writer(&w, false);
 }
 
+static void sr_send_mouse(tenv *env) {
+  if (!env || !env->usr || !env->ctx) return;
+  double mx = env->ms ? (double)env->ms->pos[0] : (double)env->ctx->size[0] * 0.5;
+  double my = env->ms ? (double)env->ms->pos[1] : (double)env->ctx->size[1] * 0.5;
+#ifdef ANDROID
+  if (env->wnd && env->wnd->touch.down) {
+    mx = (double)env->wnd->touch.x;
+    my = (double)env->wnd->touch.y;
+  }
+#endif
+  double sw = (double)env->ctx->size[0];
+  double sh = (double)env->ctx->size[1];
+  double gsc = (double)env->usr->gdata.data.gsc;
+  if (gsc <= 0.0) gsc = 1.0;
+
+  sr_writer w = {0};
+  sr_put_u8(&w, 'm');
+  sr_put_f64(&w, mx);
+  sr_put_f64(&w, my);
+  sr_put_f64(&w, sw);
+  sr_put_f64(&w, sh);
+  sr_put_f64(&w, sw);
+  sr_put_f64(&w, sh);
+  sr_put_f64(&w, gsc);
+  sr_send_writer(&w, false);
+}
+
 static void sr_send_mode(tenv *env, int mode) {
   if (mode < 1 || mode > 14 || mode == 12) return;
   S.mode = mode;
+  snprintf(S.direction, sizeof S.direction, "%s", sr_mode_name(mode));
   if (mode == 8 || mode == 9 || mode == 14) sr_send_origin(env);
   uint8_t command[2] = {'d', (uint8_t)mode};
   sr_send_raw(command, sizeof command, false);
@@ -250,8 +355,8 @@ static void sr_try_start(tenv *env) {
 }
 
 static void sr_after_login(tenv *env) {
-  sr_send_character();
-  sr_send_tuning();
+  sr_send_character(env);
+  sr_send_tuning(env);
   sr_send_max_bots();
   sr_send_spawn();
   sr_send_mode(env, S.mode);
@@ -265,6 +370,7 @@ static void sr_read_message(const uint8_t *data, size_t len) {
   if (text_len >= sizeof S.message) text_len = sizeof S.message - 1;
   memcpy(S.message, data + 3, text_len);
   S.message[text_len] = 0;
+  if (S.message[0]) sr_local_chat(S.message);
 }
 
 static void sr_callback(struct mg_connection *c, int ev, void *ev_data) {
@@ -296,7 +402,10 @@ static void sr_callback(struct mg_connection *c, int ev, void *ev_data) {
         sr_after_login(env);
         break;
       case 'g':
-        if (len >= 2) S.mode = data[1];
+        if (len >= 2) {
+          S.mode = data[1];
+          snprintf(S.direction, sizeof S.direction, "%s", sr_mode_name(S.mode));
+        }
         break;
       case 'b':
         if (len >= 2) S.boost = !!data[1];
@@ -359,14 +468,7 @@ static void sr_copy_settings(user_settings *us) {
   if (!us) return;
   snprintf(S.username, sizeof S.username, "%s", us->snakey_rain_username);
   snprintf(S.password, sizeof S.password, "%s", us->snakey_rain_password);
-  snprintf(S.bot_name, sizeof S.bot_name, "%s", us->snakey_rain_bot_name);
-  snprintf(S.bot_skin, sizeof S.bot_skin, "%s", us->snakey_rain_bot_skin);
   S.desired_max_bots = us->snakey_rain_max_bots;
-  if (!S.bot_name[0]) snprintf(S.bot_name, sizeof S.bot_name, "SnakeyRain");
-  if (!S.bot_skin[0])
-    snprintf(S.bot_skin, sizeof S.bot_skin,
-             "uuuuuuuauuuuuuaauuuuuaaauuuuaaaauuuaaaaauuaaaaaauaaaaaaa"
-             "uuaaaaaauuuaaaaauuuuaaaauuuuuaaauuuuuuaa");
   if (S.desired_max_bots < 1) S.desired_max_bots = 1;
 }
 
@@ -436,10 +538,10 @@ void snakey_rain_apply_settings(tenv *env) {
   }
   sr_copy_settings(us);
   if (S.logged_in) {
-    sr_send_character();
+    sr_send_character(env);
+    sr_send_tuning(env);
     sr_send_max_bots();
-    sr_status("Bot name/skin updated");
-    sr_local_chat("Snakey Rain: bot name/skin applied");
+    sr_status("Settings updated");
   }
 }
 
@@ -474,12 +576,25 @@ void snakey_rain_update(tenv *env) {
     sr_send_max_bots();
   }
   mg_mgr_poll(&S.mgr, 0);
-  if (!S.logged_in || !S.bots_running || !env || !env->usr ||
-      env->usr->gdata.curr_screen != PLAYING ||
+  if (!S.logged_in) return;
+
+  double now = igGetTime();
+  if (now - S.last_keepalive_send >= 10.0) {
+    uint8_t ka[2] = {'v', 0};
+    sr_send_raw(ka, sizeof ka, false);
+    S.last_keepalive_send = now;
+  }
+
+  if (!S.bots_running || env->usr->gdata.curr_screen != PLAYING ||
       env->usr->gdata.conn != CONNECTED)
     return;
+
+  if ((S.mode == 6 || S.mode == 5) && now - S.last_mouse_send >= 0.1) {
+    sr_send_mouse(env);
+    S.last_mouse_send = now;
+  }
+
   if (S.mode != 1 && S.mode != 6 && S.mode != 9) return;
-  double now = igGetTime();
   if (now - S.last_position_send < 0.03) return;
   uint16_t x, y;
   if (!sr_current_position(env, &x, &y)) return;
@@ -489,23 +604,6 @@ void snakey_rain_update(tenv *env) {
   sr_put_u16(&w, y);
   sr_send_writer(&w, false);
   S.last_position_send = now;
-}
-
-static const char *sr_mode_name(int mode) {
-  switch (mode) {
-    case 1: return "Follow";
-    case 2: return "Unfollow";
-    case 3: return "Random";
-    case 4: return "Straight";
-    case 5: return "Copy";
-    case 8: return "Rain";
-    case 9: return "Tornado";
-    case 10: return "Circle CW";
-    case 11: return "Circle CCW";
-    case 13: return "Heart";
-    case 14: return "Wigwag";
-    default: return "Follow";
-  }
 }
 
 static void sr_toggle_start(tenv *env) {
@@ -527,6 +625,18 @@ static void sr_toggle_boost(void) {
   sr_send_raw(boost, sizeof boost, false);
 }
 
+static void sr_cycle_mode(tenv *env) {
+  int next = SR_ALL_MODES[0];
+  size_t n = sizeof SR_ALL_MODES / sizeof SR_ALL_MODES[0];
+  for (size_t i = 0; i < n; ++i) {
+    if (SR_ALL_MODES[i] == S.mode) {
+      next = SR_ALL_MODES[(i + 1) % n];
+      break;
+    }
+  }
+  sr_send_mode(env, next);
+}
+
 void snakey_rain_draw(tenv *env) {
   if (!S.enabled_at_start || !env || !env->usr || !env->ctx ||
       env->usr->gdata.curr_screen != PLAYING)
@@ -541,7 +651,7 @@ void snakey_rain_draw(tenv *env) {
 
   char bots_label[32];
   snprintf(bots_label, sizeof bots_label, "Bots=%d", S.bot_count);
-  const char *follow_label = sr_mode_name(S.mode);
+  const char *follow_label = S.direction[0] ? S.direction : sr_mode_name(S.mode);
   const char *boost_label = S.boost ? "Boost" : "No Boost";
 
   float pad, btn_h, gap, bots_w, follow_w, boost_w, width, height, x, y;
@@ -616,17 +726,8 @@ void snakey_rain_draw(tenv *env) {
     igSameLine(0, gap);
 
     igPushStyleColor_Vec4(ImGuiCol_Text, (ImVec4){0.95f, 0.95f, 1.0f, 1.0f});
-    if (igButton(follow_label, (ImVec2){follow_w, btn_h})) {
-      static const int modes[] = {1, 2, 3, 4, 5, 8, 9, 10, 11, 13, 14};
-      int next = modes[0];
-      for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
-        if (modes[i] == S.mode) {
-          next = modes[(i + 1) % (sizeof modes / sizeof modes[0])];
-          break;
-        }
-      }
-      sr_send_mode(env, next);
-    }
+    if (igButton(follow_label, (ImVec2){follow_w, btn_h}))
+      sr_cycle_mode(env);
     igPopStyleColor(1);
 
     igSameLine(0, gap);
@@ -642,4 +743,276 @@ void snakey_rain_draw(tenv *env) {
     igPopStyleColor(3);
   }
   igEnd();
+}
+
+void snakey_rain_panel(tenv *env) {
+  if (!env || !env->usr || !env->ctx) return;
+  user_settings *us = &env->usr->usrs;
+  ImGuiStyle *style = igGetStyle();
+  igPushFont(env->usr->imgui_data.regular_font[us->ui_font_size],
+             env->usr->imgui_data.regular_font[us->ui_font_size]->LegacySize);
+
+  ImVec2 win_sz;
+  igGetWindowSize(&win_sz);
+  float frame_h = igGetFrameHeight();
+  float footer_h = frame_h * 1.8f;
+  float body_h = fmaxf(120.0f, win_sz.y - style->WindowPadding.y * 2.0f - footer_h - style->ItemSpacing.y * 2.0f);
+
+  igSetCursorPos((ImVec2){style->WindowPadding.x, style->WindowPadding.y});
+  igBeginChild_Str("snakey_rain_page_body", (ImVec2){-1, body_h},
+                   ImGuiChildFlags_None, ImGuiWindowFlags_None);
+
+  igSeparatorText("Snakey Rain");
+
+  bool changed = false;
+  bool enabled = us->snakey_rain_enabled;
+  if (igCheckbox("Enable Snakey Rain", &enabled)) {
+    us->snakey_rain_enabled = enabled;
+    changed = true;
+  }
+  igSameLine(0, 16.0f);
+  if (S.logged_in)
+    igTextColored((ImVec4){0.35f, 1.0f, 0.55f, 1.0f}, "Connected (%s) - Bots: %d", S.status, S.bot_count);
+  else if (us->snakey_rain_enabled)
+    igTextColored((ImVec4){1.0f, 0.85f, 0.35f, 1.0f}, "Status: %s", S.status[0] ? S.status : "Ready");
+  else
+    igTextDisabled("Status: Disabled");
+
+  if (igCollapsingHeader_TreeNodeFlags("How to use", ImGuiTreeNodeFlags_None)) {
+    igTextWrapped("1. Enable Snakey Rain and enter your SnakeyRain account credentials.");
+    igTextWrapped("2. Join an inactive IPv4 server, then tap Bots=0 at the top to start.");
+    igTextWrapped("3. Tap the mode button (\"Follow\") to cycle modes, or pick a mode below.");
+  }
+
+  igSeparatorText("Account");
+  static bool s_cred_ok = false;
+  const bool cred_default =
+      strcmp(us->snakey_rain_username, "snakeyuser") == 0 ||
+      strcmp(us->snakey_rain_password, "wormfood") == 0;
+  const bool cred_locked = cred_default && !s_cred_ok;
+  const ImGuiInputTextFlags cred_flags =
+      cred_locked ? ImGuiInputTextFlags_ReadOnly : ImGuiInputTextFlags_None;
+
+  igBeginDisabled(!us->snakey_rain_enabled);
+
+  igText("Username");
+  igSetNextItemWidth(-1.0f);
+  igInputTextWithHint("##sr_user", "Snakey Rain username",
+                      us->snakey_rain_username, sizeof us->snakey_rain_username,
+                      cred_flags, NULL, NULL);
+  if (cred_locked && igIsItemClicked(0))
+    igOpenPopup_Str("Snakey Rain ID notice", 0);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igText("Password");
+  igSetNextItemWidth(-1.0f);
+  igInputTextWithHint("##sr_pass", "Snakey Rain password",
+                      us->snakey_rain_password, sizeof us->snakey_rain_password,
+                      ImGuiInputTextFlags_Password | cred_flags, NULL, NULL);
+  if (cred_locked && igIsItemClicked(0))
+    igOpenPopup_Str("Snakey Rain ID notice", 0);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  if (cred_locked)
+    igTextDisabled("Tap username or password to change them.");
+
+  igSeparatorText("Bot Settings & Mode");
+  igText("Maximum bots");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_max_bots", &us->snakey_rain_max_bots, 1, 1000, "%d",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  int mode_idx = 0;
+  size_t n_modes = sizeof SR_ALL_MODES / sizeof SR_ALL_MODES[0];
+  const char *mode_labels[] = {
+      "Follow", "Unfollow", "Random", "Straight", "Copy",
+      "Follow Mouse", "Unfollow Mouse", "Rain", "Tornado",
+      "Circle CW", "Circle CCW", "Heart", "Wigwag"
+  };
+  for (size_t i = 0; i < n_modes; ++i)
+    if (SR_ALL_MODES[i] == S.mode) mode_idx = (int)i;
+  igText("Current mode");
+  igSetNextItemWidth(-1.0f);
+  if (igCombo_Str_arr("##sr_mode", &mode_idx, mode_labels, (int)n_modes, -1))
+    sr_send_mode(env, SR_ALL_MODES[mode_idx]);
+
+  if (igCheckbox("Snake rotation", &us->sr_rotation_enabled))
+    changed = true;
+
+  igSeparatorText("Bot Characters");
+  if (us->sr_char_count < 1) us->sr_char_count = 1;
+  if (us->sr_char_count > SR_MAX_CHARS) us->sr_char_count = SR_MAX_CHARS;
+  if (us->sr_active_char < 0 || us->sr_active_char >= us->sr_char_count)
+    us->sr_active_char = 0;
+
+  const char *char_names[SR_MAX_CHARS];
+  for (int i = 0; i < us->sr_char_count; ++i)
+    char_names[i] = us->sr_chars[i].nickname[0] ? us->sr_chars[i].nickname : "Bot";
+
+  igSetNextItemWidth(fmaxf(120.0f, win_sz.x * 0.45f));
+  igCombo_Str_arr("##sr_char_select", &us->sr_active_char, char_names,
+                  us->sr_char_count, -1);
+  igSameLine(0, 8.0f);
+  if (igButton("Add##sr_add", (ImVec2){0, 0}) && us->sr_char_count < SR_MAX_CHARS) {
+    int idx = us->sr_char_count++;
+    memset(&us->sr_chars[idx], 0, sizeof us->sr_chars[idx]);
+    snprintf(us->sr_chars[idx].nickname, sizeof us->sr_chars[idx].nickname,
+             "SnakeyRain Bot %d", idx + 1);
+    strcpy(us->sr_chars[idx].name, "SnakeyRain");
+    strcpy(us->sr_chars[idx].skin,
+           "uuuuuuuauuuuuuaauuuuuaaauuuuaaaauuuaaaaauuaaaaaauaaaaaaa"
+           "uuaaaaaauuuaaaaauuuuaaaauuuuuaaauuuuuuaa");
+    us->sr_chars[idx].tag = 12;
+    us->sr_chars[idx].cosmetic = 11;
+    us->sr_active_char = idx;
+    changed = true;
+  }
+  igSameLine(0, 8.0f);
+  igBeginDisabled(us->sr_char_count <= 1);
+  if (igButton("Delete##sr_del", (ImVec2){0, 0}) && us->sr_char_count > 1) {
+    for (int i = us->sr_active_char; i < us->sr_char_count - 1; ++i)
+      us->sr_chars[i] = us->sr_chars[i + 1];
+    us->sr_char_count--;
+    if (us->sr_active_char >= us->sr_char_count)
+      us->sr_active_char = us->sr_char_count - 1;
+    changed = true;
+  }
+  igEndDisabled();
+
+  int ac = us->sr_active_char;
+  bool char_enabled = !us->sr_chars[ac].disabled;
+  if (igCheckbox("Character enabled", &char_enabled)) {
+    us->sr_chars[ac].disabled = !char_enabled;
+    changed = true;
+  }
+  igText("Profile nickname");
+  igSetNextItemWidth(-1.0f);
+  igInputTextWithHint("##sr_char_nick", "Profile label",
+                      us->sr_chars[ac].nickname, sizeof us->sr_chars[ac].nickname,
+                      ImGuiInputTextFlags_None, NULL, NULL);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igText("Bot in-game name (max 24)");
+  igSetNextItemWidth(-1.0f);
+  igInputTextWithHint("##sr_char_name", "Name shown on bots",
+                      us->sr_chars[ac].name, sizeof us->sr_chars[ac].name,
+                      ImGuiInputTextFlags_None, NULL, NULL);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igText("Bot skin code");
+  igSetNextItemWidth(-1.0f);
+  igInputTextWithHint("##sr_char_skin", "Skin string (same as extension)",
+                      us->sr_chars[ac].skin, sizeof us->sr_chars[ac].skin,
+                      ImGuiInputTextFlags_None, NULL, NULL);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igText("Tag ID");
+  igSetNextItemWidth(-1.0f);
+  igInputInt("##sr_char_tag", &us->sr_chars[ac].tag, 1, 5, ImGuiInputTextFlags_None);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igText("Cosmetic ID");
+  igSetNextItemWidth(-1.0f);
+  igInputInt("##sr_char_cosmetic", &us->sr_chars[ac].cosmetic, 1, 5, ImGuiInputTextFlags_None);
+  if (us->sr_chars[ac].cosmetic < 0) us->sr_chars[ac].cosmetic = 0;
+  if (us->sr_chars[ac].cosmetic > 255) us->sr_chars[ac].cosmetic = 255;
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igSeparatorText("Evolve Settings");
+  if (igCheckbox("Enable Evolve (cycle characters)", &us->sr_evolve_enabled))
+    changed = true;
+  igText("Bots per phase");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_ev_bots", &us->sr_evolve_bots, 1, 5, "%d",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+  igText("Phase time (seconds)");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_ev_time", &us->sr_evolve_time, 10, 300, "%ds",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igSeparatorText("Tornado Settings");
+  igText("Size");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_tor_size", &us->sr_tornado_size, 100, 3000, "%d",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+  igText("Separation");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_tor_sep", &us->sr_tornado_separation, 0, 3000, "%d",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+  igText("Final angle");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_tor_ang", &us->sr_tornado_final_ang, 0, 90, "%d",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igSeparatorText("Circle Settings");
+  igText("Rate of change");
+  igSetNextItemWidth(-1.0f);
+  igSliderFloat("##sr_cir_roc", &us->sr_circle_roc, 0.0f, 1.0f, "%.1f",
+                ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+  igText("Rotation direction");
+  igSetNextItemWidth(-1.0f);
+  const char *rot_dirs[] = {"CCW", "CW"};
+  if (igCombo_Str_arr("##sr_cir_dir", &us->sr_circle_rot_dir, rot_dirs, 2, -1))
+    changed = true;
+
+  igSeparatorText("Wigwag Settings");
+  igText("Period");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_wig_per", &us->sr_wigwag_period, 100, 10000, "%d",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+  igText("Amplitude");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_wig_amp", &us->sr_wigwag_amplitude, 0, 62, "%d",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igSeparatorText("Random Settings");
+  igText("Turn rate");
+  igSetNextItemWidth(-1.0f);
+  igSliderInt("##sr_ran_rate", &us->sr_random_rate, 100, 5000, "%d",
+              ImGuiSliderFlags_AlwaysClamp);
+  if (igIsItemDeactivatedAfterEdit()) changed = true;
+
+  igEndDisabled();
+
+  igSetNextWindowPos((ImVec2){env->ctx->size[0] * 0.5f, env->ctx->size[1] * 0.5f},
+                     ImGuiCond_Appearing, (ImVec2){0.5f, 0.5f});
+  if (igBeginPopupModal("Snakey Rain ID notice", NULL,
+                        ImGuiWindowFlags_AlwaysAutoResize |
+                            ImGuiWindowFlags_NoSavedSettings)) {
+    igTextWrapped("Use real account id otherwise bot will not spawn.");
+    igSpacing();
+    if (igButton("OK", (ImVec2){140.0f, 0.0f})) {
+      s_cred_ok = true;
+      igCloseCurrentPopup();
+    }
+    igSameLine(0.0f, -1.0f);
+    if (igButton("Cancel", (ImVec2){140.0f, 0.0f}))
+      igCloseCurrentPopup();
+    igEndPopup();
+  }
+
+  if (changed) {
+    save_user_settings(us);
+    snakey_rain_apply_settings(env);
+  }
+
+  igEndChild();
+
+  igSetCursorPos((ImVec2){style->WindowPadding.x,
+                          win_sz.y - style->WindowPadding.y - footer_h});
+  if (igButton("Back", (ImVec2){win_sz.x - style->WindowPadding.x * 2.0f, footer_h})) {
+    save_user_settings(us);
+    env->usr->gdata.curr_screen = TITLE_SCREEN;
+  }
+
+  igPopFont();
 }

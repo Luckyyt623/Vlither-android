@@ -77,7 +77,8 @@ typedef enum screen {
   KEYBOARD_EDITOR = 6,
   EVENTS_PANEL = 8,
   RATINGS_PANEL = 9,
-  LEADERBOARD_PANEL = 10
+  LEADERBOARD_PANEL = 10,
+  SNAKEY_RAIN_PANEL = 11
 } screen;
 
 typedef enum font_size {

@@ -300,20 +300,74 @@ snake* get_snake(game_data* gdata, int id) {
 
 void set_default_skin_data(default_skin_data* dfs) {
   for (int i = 0; i < NUM_DEFAULT_SKINS + 1; i++) {
-    dfs[i].ec = (vec3s){1, 1, 1};
-    dfs[i].ppc = (vec3s){0, 0, 0};
+    memset(&dfs[i], 0, sizeof(default_skin_data));
+    dfs[i].ec = (vec3s){1.0f, 1.0f, 1.0f};
+    dfs[i].ppc = (vec3s){0.0f, 0.0f, 0.0f};
+    dfs[i].eca = 0.75f;
+    dfs[i].er = 6.0f;
     dfs[i].pr = 3.5f;
+    dfs[i].ed = 6.0f;
+    dfs[i].esp = 6.0f;
+    dfs[i].pma = 2.3f;
+    dfs[i].fdhc = -1;
+    dfs[i].fdtc = -1;
   }
 
-  dfs[1 + 63].ec = (vec3s){0, 0, 0};
+
+  dfs[1 + 25].ec = (vec3s){1.0f, 0.3373f, 0.0353f};
+  dfs[1 + 25].eca = 1.0f;
+
+  dfs[1 + 27].jse = true;
+  dfs[1 + 27].one_eye = true;
+  dfs[1 + 27].pma = 4.0f;
+  dfs[1 + 27].swell = 0.06f;
+
+  dfs[1 + 37].eca = 1.0f;
+
+  dfs[1 + 39].eca = 1.0f;
+
+  dfs[1 + 40].eac = true;
+  dfs[1 + 40].jyt = true;
+
+  dfs[1 + 41].ed = 34.0f;
+  dfs[1 + 41].esp = 14.0f;
+  dfs[1 + 41].eca = 1.0f;
+  dfs[1 + 41].eo = 3.0f;
+  dfs[1 + 41].er = 8.0f;
+  dfs[1 + 41].pr = 4.5f;
+  dfs[1 + 41].pma = 3.0f;
+  dfs[1 + 41].slg = true;
+
+  dfs[1 + 42].eca = 1.0f;
+
+  dfs[1 + 44].ec = (vec3s){0.8314f, 0.8314f, 0.8314f};
+
+  dfs[1 + 45].eca = 1.0f;
+
+  dfs[1 + 46].eca = 1.0f;
+
+  dfs[1 + 47].eca = 1.0f;
+
+  dfs[1 + 48].eca = 1.0f;
+
+  dfs[1 + 49].eca = 1.0f;
+
+  dfs[1 + 59].eca = 1.0f;
+
+  dfs[1 + 60].drez = true;
+  dfs[1 + 60].fdhc = 37;
+  dfs[1 + 60].fdtc = 38;
+  dfs[1 + 60].fdl = 30;
+
+  dfs[1 + 62].eca = 1.0f;
+
+  dfs[1 + 63].ec = (vec3s){0.0f, 0.0f, 0.0f};
+  dfs[1 + 63].eca = 1.0f;
   dfs[1 + 63].ppc = (vec3s){0.8f, 0.8f, 0.8f};
   dfs[1 + 63].pr = 2.5f;
 
-  dfs[1 + 64].ec = (vec3s){1, 1, 0.50196f};
-
-  dfs[1 + 25].ec = (vec3s){1, 0.3373f, 0.0353f};
-
-  dfs[1 + 44].ec = (vec3s){0.8314f, 0.8314f, 0.8314f};
+  dfs[1 + 64].ec = (vec3s){1.0f, 1.0f, 0.50196f};
+  dfs[1 + 64].eca = 1.0f;
 }
 
 void game_data_init(tenv* env) {
@@ -561,6 +615,10 @@ void game_data_reset(tenv* env) {
   gdata->data.fvy = 0;
   gdata->data.view_xx = 0;
   gdata->data.view_yy = 0;
+  gdata->data.lav_d = 75.0f;
+  gdata->data.view_lav = 0;
+  gdata->data.look_ahead_sx = 0;
+  gdata->data.look_ahead_sy = 0;
   gdata->data.fr = 0;
   gdata->data.frames = 0;
   gdata->data.fps = 0;
@@ -577,6 +635,7 @@ void game_data_reset(tenv* env) {
   gdata->data.score = 0;
   gdata->data.rank = 0;
   gdata->data.kills = 0;
+  gdata->data.join_ms = 0;
   gdata->data.slither_count = 0;
   gdata->data.snake_id = -1;
   gdata->data.ping_follow = GOOD_PING;

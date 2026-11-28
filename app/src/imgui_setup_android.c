@@ -140,6 +140,26 @@ void imgui_init(tenv* env) {
 
     static const ImWchar icon_ranges[] = {0xe900, 0xeaea, 0};
 
+#if 0 /* leaderboard font styles disabled */
+    /* Glyph fallbacks for the leaderboard text styles (bold/script/fraktur/circled...). */
+    static const char* const lb_font_files[3] = {
+        "fonts/lb_math.ttf", "fonts/lb_circled.ttf", "fonts/lb_smallcaps.ttf"};
+    void* lb_font_buf[3] = {NULL, NULL, NULL};
+    int lb_font_len[3] = {0, 0, 0};
+    for (int k = 0; k < 3; k++) {
+        AAsset* a = AAssetManager_open(am, lb_font_files[k], AASSET_MODE_BUFFER);
+        if (!a) continue;
+        off_t len = AAsset_getLength(a);
+        void* b = malloc((size_t)len);
+        if (b) {
+            AAsset_read(a, b, (size_t)len);
+            lb_font_buf[k] = b;
+            lb_font_len[k] = (int)len;
+        }
+        AAsset_close(a);
+    }
+#endif
+
     for (int i = 0; i < NUM_FONT_SIZES; i++) {
         float size = (20.0f + i * 4.0f) * ui_scale;
 
@@ -179,9 +199,31 @@ void imgui_init(tenv* env) {
     } \
 } while(0)
 
+#if 0 /* leaderboard font styles disabled */
+        ImFontConfig lb_cfg = {
+            .FontDataOwnedByAtlas = false,
+            .OversampleH          = 0,
+            .OversampleV          = 0,
+            .GlyphMaxAdvanceX     = FLT_MAX,
+            .RasterizerDensity    = 1,
+            .RasterizerMultiply   = 1,
+            .EllipsisChar         = 0,
+            .MergeMode            = true,
+        };
+#define LOAD_LB_FALLBACKS() do { \
+    for (int _k = 0; _k < 3; _k++) \
+        if (lb_font_buf[_k]) \
+            ImFontAtlas_AddFontFromMemoryTTF(io->Fonts, lb_font_buf[_k], \
+                lb_font_len[_k], size, &lb_cfg, NULL); \
+} while (0)
+#else
+#define LOAD_LB_FALLBACKS() ((void)0)
+#endif
+
         LOAD_FONT_RET(usr->imgui_data.mono_font[i],
             "fonts/mono_regular.ttf", size, NULL, NULL);
         LOAD_FONT("fonts/iconfont.ttf", size, &icons_cfg, icon_ranges);
+        LOAD_LB_FALLBACKS();
 
         LOAD_FONT_RET(usr->imgui_data.regular_font[i],
             "fonts/regular_regular.ttf", size, NULL, NULL);
@@ -190,11 +232,13 @@ void imgui_init(tenv* env) {
         LOAD_FONT_RET(usr->imgui_data.mono_font_bold[i],
             "fonts/mono_bold.ttf", size, NULL, NULL);
         LOAD_FONT("fonts/iconfont.ttf", size, &icons_cfg, icon_ranges);
+        LOAD_LB_FALLBACKS();
 
         LOAD_FONT_RET(usr->imgui_data.regular_font_bold[i],
             "fonts/regular_bold.ttf", size, NULL, NULL);
         LOAD_FONT("fonts/iconfont.ttf", size, &icons_cfg, icon_ranges);
 
+#undef LOAD_LB_FALLBACKS
 #undef LOAD_FONT
 #undef LOAD_FONT_RET
     }

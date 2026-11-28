@@ -9,6 +9,7 @@
 
 #include "../external/mongoose.h"
 #include "../user.h"
+#include "battledome.h"
 
 typedef struct {
   const char* src;
@@ -43,6 +44,11 @@ static const char* region_for(const char* addr, char* host_out, size_t cap) {
       return REGIONS[i].src;
     }
     return NULL;
+  }
+  /* A server the player added in the Battledome panel: same rules apply. */
+  if (bd_user_server_match(addr)) {
+    if (host_out) snprintf(host_out, cap, "%s", host);
+    return "CUSTOM";
   }
   return NULL;
 }

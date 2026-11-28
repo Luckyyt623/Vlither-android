@@ -62,6 +62,29 @@ void game_loop(tenv* env) {
                       reconnect_text);
       }
 
+      {
+        float btn_w = 140.0f;
+        float btn_h = 34.0f;
+        igSetCursorPosX(ctx->size[0] * 0.5f - btn_w * 0.5f);
+        igSetCursorPosY(ctx->size[1] * 0.5f + 42.0f);
+        bool cancel_clicked = igButton("Cancel##connecting", (ImVec2){btn_w, btn_h});
+        bool cancel_key = tkeyboard_key_pressed(env->kb, GLFW_KEY_ESCAPE) ||
+                          (usrs->quit_mc &&
+                           tmouse_button_pressed(env->ms, GLFW_MOUSE_BUTTON_MIDDLE));
+        if (cancel_clicked || cancel_key) {
+          gdata->suppress_reconnect = true;
+          gdata->restart_req = false;
+          gdata->reconnect_attempts = 0;
+          if (gdata->connection) {
+            gdata->connection->is_closing = true;
+            gdata->connection = NULL;
+          }
+          gdata->closed = false;
+          gdata->conn = DISCONNECTED;
+          break;
+        }
+      }
+
       if (gdata->closed) {
         gdata->connection = NULL;
         gdata->closed = false;

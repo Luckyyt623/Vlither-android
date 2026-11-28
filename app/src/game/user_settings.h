@@ -10,6 +10,16 @@
 #define MAX_NTL_TEAM_PROFILES 12
 #define MAX_NTL_TEAM_NAME 47
 
+/* Leaderboard text font: kept in leaderboard_title_settings_reserved so existing
+   save files stay compatible (0 = Normal). [0] = style, [1] = also style player names. */
+/* Per-mode "Show all tags" (0 = Normal, 1 = Assist). Stored in the unused
+   integrated_mode_settings_reserved bytes: 0 = tags shown (default), 1 = off. */
+#define MODE_TAGS_OFF(u, i) ((u)->integrated_mode_settings_reserved[(i) ? 1 : 0] != 0)
+#define MODE_SET_TAGS_OFF(u, i, off) \
+  ((u)->integrated_mode_settings_reserved[(i) ? 1 : 0] = (off) ? 1 : 0)
+#define LB_FONT_STYLE(u) ((u)->leaderboard_title_settings_reserved[0])
+#define LB_FONT_ON_NAMES(u) ((u)->leaderboard_title_settings_reserved[1])
+
 typedef struct hotkey {
   int key;
   bool active;
@@ -321,6 +331,54 @@ typedef struct user_settings {
   bool ntl_load_all_tags;
   int settings_key;
   int controls_key;
+
+  uint8_t ulg_settings_reserved[16];
+  bool ultra_low_graphics;
+  int ulg_render_scale_pct;
+  bool ulg_has_backup;
+  struct {
+    bool food_glow[2];
+    bool food_float[2];
+    bool food_flicker[2];
+    bool player_names_outline[2];
+    bool show_tags;
+    uint8_t tags_off[2];
+    int render_mode[2];
+    float qsm[2];
+    int food_type[2];
+    bool show_boost[2];
+    int fps_limit;
+    float homepage_blur;
+    bool performance_mode;
+    int mode_graphics_preset[2];
+    bool show_background[2];
+    bool vsync;
+  } ulg_bak;
+
+  uint8_t sr_full_settings_reserved[16];
+  int sr_char_count;
+  int sr_active_char;
+  struct {
+    bool disabled;
+    char nickname[32];
+    char name[25];
+    char skin[128];
+    int tag;
+    int cosmetic;
+    char hash[33];
+  } sr_chars[16];
+  int sr_tornado_size;
+  int sr_tornado_separation;
+  int sr_tornado_final_ang;
+  float sr_circle_roc;
+  int sr_circle_rot_dir;
+  int sr_wigwag_period;
+  int sr_wigwag_amplitude;
+  int sr_random_rate;
+  bool sr_evolve_enabled;
+  int sr_evolve_bots;
+  int sr_evolve_time;
+  bool sr_rotation_enabled;
 } user_settings;
 
 static inline int user_skinless_opacity_pct(const user_settings* u, int mode) {
@@ -355,6 +413,19 @@ static inline void user_set_clean_lines(user_settings* u, bool on) {
 }
 static inline void user_set_clean_text(user_settings* u, bool on) {
   u->ratings_settings_reserved[3] = on ? 1 : 0;
+}
+
+/* Look ahead (camera leads the snake). OFF by default.
+   Stored in reserved bytes: [0] = marker 0x4C, [1] = on/off. The marker keeps
+   old save files (with uninitialised reserved bytes) from reading as ON. */
+#define LOOK_AHEAD_MARK 0x4C
+static inline bool user_look_ahead(const user_settings* u) {
+  return u->ntl_own_tags_reserved[0] == LOOK_AHEAD_MARK &&
+         u->ntl_own_tags_reserved[1] == 1;
+}
+static inline void user_set_look_ahead(user_settings* u, bool on) {
+  u->ntl_own_tags_reserved[0] = LOOK_AHEAD_MARK;
+  u->ntl_own_tags_reserved[1] = on ? 1 : 0;
 }
 
 void user_settings_default(user_settings* usr_settings);

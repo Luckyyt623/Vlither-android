@@ -177,6 +177,7 @@ void trender(tenv* env) {
                     gdata->curr_screen == NTL_PANEL ||
                     gdata->curr_screen == EVENTS_PANEL ||
                     gdata->curr_screen == RATINGS_PANEL ||
+                    gdata->curr_screen == SNAKEY_RAIN_PANEL ||
                     gdata->curr_screen == LEADERBOARD_PANEL ||
                     gdata->curr_screen == KEYBOARD_EDITOR ||
                     igGetIO_Nil()->WantTextInput);
@@ -191,6 +192,7 @@ void trender(tenv* env) {
 #endif
 
   if (usr->r) {
+    ui_viewport_resize(env);
 
     renderer_render(usr->r, ctx, (vec4){0.086f, 0.109f, 0.133f, 1});
 
@@ -205,7 +207,7 @@ void trender(tenv* env) {
     ImGuiStyle* style = igGetStyle();
     ui_viewport(env);
 
-    if (usr->gdata.curr_screen == SETTINGS) {
+    if (usr->gdata.curr_screen == SETTINGS && !usr->usrs.ultra_low_graphics) {
       draw_bg_preview_blur(env, usr->usrs.performance_mode ? 0.55f : 1.0f);
     }
 
@@ -281,6 +283,9 @@ void trender(tenv* env) {
         break;
       case LEADERBOARD_PANEL:
         ui_leaderboard_panel(env);
+        break;
+      case SNAKEY_RAIN_PANEL:
+        snakey_rain_panel(env);
         break;
       case KEYBOARD_EDITOR:
         ui_key_buttons(env);

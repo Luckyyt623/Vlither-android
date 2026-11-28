@@ -1,3 +1,6 @@
+#if 0 /* leaderboard font styles disabled */
+#include "../game/lb_font_styles.h"
+#endif
 #include <ctype.h>
 #include "settings.h"
 
@@ -72,12 +75,82 @@ static void apply_mode_graphics_preset(user_settings *us, int mode_index,
       us->snake_shadow_strength[mode_index] = preset == 4 ? 1.35f : 1.0f;
     }
   }
+  m->show_boost = (preset == 3 || preset == 4); /* Normal, High quality */
   us->mode_high_visibility_skins[mode_index] = preset == 1;
   us->mode_skinless_peek[mode_index] = preset == 1;
   us->mode_hide_enemy_cosmetics[mode_index] = preset == 1;
   us->mode_hide_enemy_tags[mode_index] = preset == 1;
-  us->performance_mode = us->mode_graphics_preset[0] <= 2 &&
-                         us->mode_graphics_preset[1] <= 2;
+  us->performance_mode =
+      us->mode_graphics_preset[0] <= 2 && us->mode_graphics_preset[1] <= 2;
+}
+
+static void apply_ultra_low_graphics(user_settings *us, bool enable) {
+  if (!us) return;
+  if (enable) {
+    if (!us->ulg_has_backup) {
+      for (int i = 0; i < 2; ++i) {
+        us->ulg_bak.food_glow[i] = us->food_glow[i];
+        us->ulg_bak.food_float[i] = us->modes[i].food_float;
+        us->ulg_bak.food_flicker[i] = us->modes[i].food_flicker;
+        us->ulg_bak.player_names_outline[i] = us->modes[i].player_names_outline;
+        us->ulg_bak.tags_off[i] = MODE_TAGS_OFF(us, i) ? 1 : 0;
+        us->ulg_bak.render_mode[i] = us->modes[i].render_mode;
+        us->ulg_bak.qsm[i] = us->modes[i].qsm;
+        us->ulg_bak.food_type[i] = us->modes[i].food_type;
+        us->ulg_bak.show_boost[i] = us->modes[i].show_boost;
+        us->ulg_bak.mode_graphics_preset[i] = us->mode_graphics_preset[i];
+        us->ulg_bak.show_background[i] = us->modes[i].show_background;
+      }
+      us->ulg_bak.show_tags = us->show_tags;
+      us->ulg_bak.fps_limit = us->fps_limit;
+      us->ulg_bak.vsync = us->vsync;
+      us->ulg_bak.homepage_blur = us->homepage_blur;
+      us->ulg_bak.performance_mode = us->performance_mode;
+      us->ulg_has_backup = true;
+    }
+    for (int i = 0; i < 2; ++i) {
+      us->food_glow[i] = false;
+      us->modes[i].food_float = false;
+      us->modes[i].food_flicker = false;
+      us->modes[i].player_names_outline = false;
+      MODE_SET_TAGS_OFF(us, i, true);
+      us->modes[i].render_mode = 0;   /* Textured */
+      us->modes[i].qsm = 1.7f;        /* Ring spacing */
+      us->modes[i].food_type = 2;     /* Square food */
+      us->modes[i].show_boost = false;
+      us->modes[i].show_background = false;
+      us->mode_graphics_preset[i] = 0;
+    }
+    us->show_tags = false;
+    us->fps_limit = 0;
+    us->vsync = false;
+    us->homepage_blur = 0.0f;
+    us->performance_mode = true;
+    us->ultra_low_graphics = true;
+  } else {
+    if (us->ulg_has_backup) {
+      for (int i = 0; i < 2; ++i) {
+        us->food_glow[i] = us->ulg_bak.food_glow[i];
+        us->modes[i].food_float = us->ulg_bak.food_float[i];
+        us->modes[i].food_flicker = us->ulg_bak.food_flicker[i];
+        us->modes[i].player_names_outline = us->ulg_bak.player_names_outline[i];
+        MODE_SET_TAGS_OFF(us, i, us->ulg_bak.tags_off[i] != 0);
+        us->modes[i].render_mode = us->ulg_bak.render_mode[i];
+        us->modes[i].qsm = us->ulg_bak.qsm[i];
+        us->modes[i].food_type = us->ulg_bak.food_type[i];
+        us->modes[i].show_boost = us->ulg_bak.show_boost[i];
+        us->modes[i].show_background = us->ulg_bak.show_background[i];
+        us->mode_graphics_preset[i] = us->ulg_bak.mode_graphics_preset[i];
+      }
+      us->show_tags = us->ulg_bak.show_tags;
+      us->fps_limit = us->ulg_bak.fps_limit;
+      us->vsync = us->ulg_bak.vsync;
+      us->homepage_blur = us->ulg_bak.homepage_blur;
+      us->performance_mode = us->ulg_bak.performance_mode;
+      us->ulg_has_backup = false;
+    }
+    us->ultra_low_graphics = false;
+  }
 }
 
 static const char* sf_query = "";
@@ -207,17 +280,21 @@ void ui_settings(tenv* env) {
       SLBL("Title text colour");
       SLBL("Leaderboard style");
       SLBL("Player text colour");
+#if 0 /* leaderboard font styles disabled */
+      SLBL("Leaderboard font");
+      SLBL("Font on player names");
+#endif
       SLBL("Names font size");
       SLBL("Show snake scores");
       SLBL("Chat timestamps");
       SLBL("Stealth mode");
-      SLBL("Show tags");
       SLBL("Show NTL tags");
       SLBL("Show Vlither tags");
       SLBL("Show own nickname");
       SLBL("Background style");
       SLBL("Smooth zoom");
       SLBL("Zoom step");
+      SLBL("Look ahead");
       SLBL("Border color");
       SLBL("Minimap size");
       SLBL("Clock map");
@@ -341,6 +418,24 @@ void ui_settings(tenv* env) {
                    ImGuiColorEditFlags_AlphaBar);
       igEndDisabled();
       }
+#if 0 /* leaderboard font styles disabled */
+      if (sf_next()) {
+      igSetNextItemWidth(-1);
+      int lb_style_sel = LB_FONT_STYLE(usrs);
+      if (igCombo_Str_arr("##leaderboard text font", &lb_style_sel,
+                          LB_FONT_STYLE_NAMES, LB_FONT_STYLE_COUNT, -1))
+        LB_FONT_STYLE(usrs) = (uint8_t)lb_style_sel;
+      if (igIsItemHovered(0))
+        igSetTooltip("Changes the leaderboard title into this font style.");
+      }
+      if (sf_next()) {
+      bool lb_names_on = LB_FONT_ON_NAMES(usrs) != 0;
+      if (igCheckbox("##leaderboard font names", &lb_names_on))
+        LB_FONT_ON_NAMES(usrs) = lb_names_on ? 1 : 0;
+      if (igIsItemHovered(0))
+        igSetTooltip("Also show the player names on the leaderboard in this font style.");
+      }
+#endif
       if (sf_next()) {
       igSetNextItemWidth(-1);
       igCombo_Str_arr("##snake name font size",
@@ -357,17 +452,10 @@ void ui_settings(tenv* env) {
       igCheckbox("##stealth mode", &usrs->ntl_stealth_mode);
       }
       if (sf_next()) {
-      igCheckbox("##show all tags", &usrs->show_tags);
-      }
-      if (sf_next()) {
-      igBeginDisabled(!usrs->show_tags);
       igCheckbox("##show NTL tags", &usrs->show_ntl_tags);
-      igEndDisabled();
       }
       if (sf_next()) {
-      igBeginDisabled(!usrs->show_tags);
       igCheckbox("##show Vlither tags", &usrs->show_vlither_tags);
-      igEndDisabled();
       }
       if (sf_next()) {
       igCheckbox("##show own nickname ingame", &usrs->show_own_nickname_ingame);
@@ -392,6 +480,13 @@ void ui_settings(tenv* env) {
       igSetNextItemWidth(-1);
       igSliderFloat("##zoom step", &usrs->zoom_step, 0.05f, 0.5f, "%.2f",
                     ImGuiSliderFlags_AlwaysClamp);
+      }
+      if (sf_next()) {
+      bool look_ahead = user_look_ahead(usrs);
+      if (igCheckbox("##look ahead", &look_ahead))
+        user_set_look_ahead(usrs, look_ahead);
+      if (igIsItemHovered(0))
+        igSetTooltip("Camera leads your snake so you see more of the space ahead of it. Off by default.");
       }
       if (sf_next()) {
       igSetNextItemWidth(-1);
@@ -469,9 +564,10 @@ void ui_settings(tenv* env) {
         igSetTooltip("Starts after joining a real server and stops on the homepage. Android asks for screen-capture permission for each session.");
       }
       if (sf_next()) {
-      igCheckbox("##screenshot on kill", &usrs->screenshot_on_kill);
+      if (igButton("Open Screenshots##shots", (ImVec2){-1, 0}))
+        android_jni_open_screenshots();
       if (igIsItemHovered(0))
-        igSetTooltip("Saves a local PNG about 150 ms after the server confirms your kill.");
+        igSetTooltip("Turn kill screenshots on/off and pick Take normal or Take with HUD on the Screenshots page. Pictures are kept for 48 hours.");
       }
 #endif
       if (sf_next()) {
@@ -541,45 +637,6 @@ void ui_settings(tenv* env) {
       igEndTable();
     }
 
-    if (sf_match("Clean lines", "battledome line ring box food dots server") ||
-        sf_match("Clean text", "battledome text food dots server") ||
-        sf_match("Battledome only", "")) {
-      igSpacing();
-      float bd_h = igGetTextLineHeightWithSpacing() +
-                   igGetFrameHeightWithSpacing() * 2.0f +
-                   style->WindowPadding.y * 2.0f + style->ItemSpacing.y * 2.0f;
-      igBeginChild_Str("battledome_only_box", (ImVec2){-1, bd_h},
-                       ImGuiChildFlags_Borders,
-                       ImGuiWindowFlags_NoScrollbar |
-                           ImGuiWindowFlags_NoScrollWithMouse);
-      igTextColored((ImVec4){1.0f, 0.82f, 0.30f, 1.0f}, "Battledome only");
-      if (igBeginTable("battledome_field:value", 2, ImGuiTableFlags_None,
-                       (ImVec2){}, 0)) {
-        igTableNextRow(ImGuiTableRowFlags_None, 0);
-        igTableSetColumnIndex(0);
-        sf_n = 0;
-        SLBLK("Clean lines", "battledome line ring box food dots server");
-        SLBLK("Clean text", "battledome text food dots server");
-        igTableSetColumnIndex(1);
-        sf_r = 0;
-        if (sf_next()) {
-          bool clean_lines = user_clean_lines(usrs);
-          if (igCheckbox("##clean lines", &clean_lines))
-            user_set_clean_lines(usrs, clean_lines);
-          if (igIsItemHovered(0))
-            igSetTooltip("Hides the food dots a Battledome server uses to draw rings, boxes and lines, and draws clean lines instead.");
-        }
-        if (sf_next()) {
-          bool clean_text = user_clean_text(usrs);
-          if (igCheckbox("##clean text", &clean_text))
-            user_set_clean_text(usrs, clean_text);
-          if (igIsItemHovered(0))
-            igSetTooltip("Hides the food dots a Battledome server uses to write texts, and draws clean text instead.");
-        }
-        igEndTable();
-      }
-      igEndChild();
-    }
 #ifdef ANDROID
     igSpacing();
     if (igButton("Upload background from gallery", (ImVec2){-1, 0}))
@@ -607,13 +664,16 @@ void ui_settings(tenv* env) {
         igTableSetColumnIndex(0);
         sf_n = 0;
       igIndent(style->WindowPadding.x);
+        SLBLK("Ultra low graphics", "ulg ntl low fps render scale");
+        SLBLK("Render scale", "ulg resolution scale percentage");
         SLBL("Graphics preset");
+        SLBL("Show all tags");
         SLBL("Hide enemy tags");
         SLBL("Hide enemy cosmetics");
         SLBL("High-visibility skins");
         SLBL("Snake Nicks+");
         SLBL("Names above body");
-        SLBL("Skinless Peek (hold W)");
+        SLBLK("Skinless (always)", "skinless peek hold w");
         SLBL("Own true skin");
         SLBL("Team true skins");
         SLBL("Show background");
@@ -646,6 +706,23 @@ void ui_settings(tenv* env) {
         igTableSetColumnIndex(1);
       sf_r = 0;
       if (sf_next()) {
+        bool ulg_on = usrs->ultra_low_graphics;
+        if (igCheckbox("##ultra low graphics", &ulg_on)) {
+          apply_ultra_low_graphics(usrs, ulg_on);
+          env->config.vsync = usrs->vsync;
+          twindow_request_refresh(env->wnd);
+        }
+        if (igIsItemHovered(0))
+          igSetTooltip("NTL Ultra Low Graphics: no background, food glow, boost glow, food jiggle/float, name outlines, tags and menu blur off; Textured skins, square food, maximum FPS, and render scale. Your old settings are restored when turned off.");
+      }
+      if (sf_next()) {
+        igBeginDisabled(!usrs->ultra_low_graphics);
+        igSetNextItemWidth(-1);
+        igSliderInt("##ulg render scale", &usrs->ulg_render_scale_pct, 50, 100,
+                    "%d%%", ImGuiSliderFlags_AlwaysClamp);
+        igEndDisabled();
+      }
+      if (sf_next()) {
         igSetNextItemWidth(-1);
         int selected_preset = usrs->mode_graphics_preset[i];
         if (igCombo_Str_arr("##graphics preset", &selected_preset,
@@ -657,6 +734,11 @@ void ui_settings(tenv* env) {
           else
             usrs->mode_graphics_preset[i] = 0;
         }
+      }
+      if (sf_next()) {
+        bool tags_on = !MODE_TAGS_OFF(usrs, i);
+        if (igCheckbox("##show all tags", &tags_on))
+          MODE_SET_TAGS_OFF(usrs, i, !tags_on);
       }
       if (sf_next()) {
         igCheckbox("##hide enemy tags", &usrs->mode_hide_enemy_tags[i]);

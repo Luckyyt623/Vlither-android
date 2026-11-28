@@ -1,3 +1,6 @@
+#if 0 /* leaderboard font styles disabled */
+#include "lb_font_styles.h"
+#endif
 #include "user_settings.h"
 
 #include <stdbool.h>
@@ -245,6 +248,8 @@ void user_settings_default(user_settings* usr_settings) {
   usr_settings->ntl_own_tag_count = 0;
   memset(usr_settings->ntl_own_tags, 0, sizeof usr_settings->ntl_own_tags);
   usr_settings->ntl_load_all_tags = false;
+  memset(usr_settings->ntl_own_tags_reserved, 0,
+         sizeof usr_settings->ntl_own_tags_reserved);
   usr_settings->shader_cycle_index = -1;
   usr_settings->own_skin_invisible = false;
   usr_settings->zslider_thickness = 1.0f;
@@ -352,6 +357,40 @@ void user_settings_default(user_settings* usr_settings) {
          sizeof usr_settings->vis_settings_reserved);
   usr_settings->vis_manual = false;
   for (int i = 0; i < VIS_EL_COUNT; ++i) usr_settings->vis_el[i] = 1;
+
+  memset(usr_settings->ulg_settings_reserved, 0,
+         sizeof usr_settings->ulg_settings_reserved);
+  usr_settings->ultra_low_graphics = false;
+  usr_settings->ulg_render_scale_pct = 60;
+  usr_settings->ulg_has_backup = false;
+  memset(&usr_settings->ulg_bak, 0, sizeof usr_settings->ulg_bak);
+
+  memset(usr_settings->sr_full_settings_reserved, 0,
+         sizeof usr_settings->sr_full_settings_reserved);
+  usr_settings->sr_char_count = 1;
+  usr_settings->sr_active_char = 0;
+  memset(usr_settings->sr_chars, 0, sizeof usr_settings->sr_chars);
+  usr_settings->sr_chars[0].disabled = false;
+  strcpy(usr_settings->sr_chars[0].nickname, "SnakeyRain Bot");
+  strcpy(usr_settings->sr_chars[0].name, "SnakeyRain");
+  strcpy(usr_settings->sr_chars[0].skin,
+         "uuuuuuuauuuuuuaauuuuuaaauuuuaaaauuuaaaaauuaaaaaauaaaaaaa"
+         "uuaaaaaauuuaaaaauuuuaaaauuuuuaaauuuuuuaa");
+  usr_settings->sr_chars[0].tag = 12;
+  usr_settings->sr_chars[0].cosmetic = 11;
+  usr_settings->sr_chars[0].hash[0] = 0;
+  usr_settings->sr_tornado_size = 2000;
+  usr_settings->sr_tornado_separation = 800;
+  usr_settings->sr_tornado_final_ang = 90;
+  usr_settings->sr_circle_roc = 0.5f;
+  usr_settings->sr_circle_rot_dir = 1;
+  usr_settings->sr_wigwag_period = 2000;
+  usr_settings->sr_wigwag_amplitude = 45;
+  usr_settings->sr_random_rate = 1000;
+  usr_settings->sr_evolve_enabled = false;
+  usr_settings->sr_evolve_bots = 1;
+  usr_settings->sr_evolve_time = 30;
+  usr_settings->sr_rotation_enabled = true;
 }
 
 static bool bd_client_id_is_valid(const char* id) {
@@ -469,11 +508,19 @@ void read_user_settings(user_settings* usr_settings) {
       offsetof(user_settings, vis_settings_reserved);
   size_t v50_prefix =
       offsetof(user_settings, ntl_own_tags_reserved);
+  size_t v51_prefix =
+      offsetof(user_settings, ulg_settings_reserved);
+  size_t v52_prefix =
+      offsetof(user_settings, sr_full_settings_reserved);
   bool migrate_single_mode_features =
       (size_t)file_size >= v37_prefix && (size_t)file_size < v38_prefix;
   size_t bytes_to_read;
   if ((size_t)file_size >= sizeof loaded)
     bytes_to_read = sizeof loaded;
+  else if ((size_t)file_size >= v52_prefix)
+    bytes_to_read = v52_prefix;
+  else if ((size_t)file_size >= v51_prefix)
+    bytes_to_read = v51_prefix;
   else if ((size_t)file_size >= v50_prefix)
     bytes_to_read = v50_prefix;
   else if ((size_t)file_size >= v49_prefix)
@@ -660,6 +707,15 @@ void read_user_settings(user_settings* usr_settings) {
   }
 
   loaded.show_tags = !!loaded.show_tags;
+  loaded.integrated_mode_settings_reserved[0] =
+      !!loaded.integrated_mode_settings_reserved[0];
+  loaded.integrated_mode_settings_reserved[1] =
+      !!loaded.integrated_mode_settings_reserved[1];
+  if (!loaded.show_tags) { /* old global "Show tags" off -> off in both modes */
+    loaded.integrated_mode_settings_reserved[0] = 1;
+    loaded.integrated_mode_settings_reserved[1] = 1;
+    loaded.show_tags = true;
+  }
   loaded.show_ntl_tags = !!loaded.show_ntl_tags;
   loaded.show_vlither_tags = !!loaded.show_vlither_tags;
 
@@ -760,6 +816,13 @@ void read_user_settings(user_settings* usr_settings) {
     loaded.ntl_graphics_preset = 3;
   if (loaded.ntl_leaderboard_style < 0 || loaded.ntl_leaderboard_style > 2)
     loaded.ntl_leaderboard_style = 1;
+#if 0 /* leaderboard font styles disabled */
+  if (LB_FONT_STYLE(&loaded) >= LB_FONT_STYLE_COUNT) LB_FONT_STYLE(&loaded) = 0;
+  LB_FONT_ON_NAMES(&loaded) = LB_FONT_ON_NAMES(&loaded) ? 1 : 0;
+#endif
+  /* keep the reserved bytes at 0 while the feature is off */
+  LB_FONT_STYLE(&loaded) = 0;
+  LB_FONT_ON_NAMES(&loaded) = 0;
   for (int c = 0; c < 4; ++c) {
     if (!isfinite(loaded.ntl_leaderboard_color[c]) ||
         loaded.ntl_leaderboard_color[c] < 0.0f ||
@@ -864,10 +927,72 @@ void read_user_settings(user_settings* usr_settings) {
     loaded.ntl_own_tags[i].password_md5[32] = 0;
   }
   loaded.ntl_load_all_tags = !!loaded.ntl_load_all_tags;
+  if (loaded.ntl_own_tags_reserved[0] != LOOK_AHEAD_MARK ||
+      loaded.ntl_own_tags_reserved[1] > 1)
+    user_set_look_ahead(&loaded, false);
   if (loaded.settings_key < GLFW_KEY_0 || loaded.settings_key > GLFW_KEY_Z)
     loaded.settings_key = GLFW_KEY_O;
   if (loaded.controls_key < GLFW_KEY_0 || loaded.controls_key > GLFW_KEY_Z)
     loaded.controls_key = GLFW_KEY_C;
+
+  loaded.ultra_low_graphics = !!loaded.ultra_low_graphics;
+  loaded.ulg_has_backup = !!loaded.ulg_has_backup;
+  if (loaded.ulg_render_scale_pct < 50 || loaded.ulg_render_scale_pct > 100)
+    loaded.ulg_render_scale_pct = 60;
+
+  if ((size_t)file_size < v52_prefix || loaded.sr_char_count < 1 || loaded.sr_char_count > 16) {
+    loaded.sr_char_count = 1;
+    loaded.sr_active_char = 0;
+    loaded.sr_chars[0].disabled = false;
+    if (!loaded.sr_chars[0].nickname[0])
+      strcpy(loaded.sr_chars[0].nickname, "SnakeyRain Bot");
+    snprintf(loaded.sr_chars[0].name, sizeof loaded.sr_chars[0].name, "%s",
+             loaded.snakey_rain_bot_name);
+    snprintf(loaded.sr_chars[0].skin, sizeof loaded.sr_chars[0].skin, "%s",
+             loaded.snakey_rain_bot_skin);
+    if (loaded.sr_chars[0].tag <= 0) loaded.sr_chars[0].tag = 12;
+    if (loaded.sr_chars[0].cosmetic < 0) loaded.sr_chars[0].cosmetic = 11;
+  }
+  if (loaded.sr_active_char < 0 || loaded.sr_active_char >= loaded.sr_char_count)
+    loaded.sr_active_char = 0;
+  for (int i = 0; i < loaded.sr_char_count; ++i) {
+    loaded.sr_chars[i].disabled = !!loaded.sr_chars[i].disabled;
+    loaded.sr_chars[i].nickname[sizeof loaded.sr_chars[i].nickname - 1] = 0;
+    loaded.sr_chars[i].name[sizeof loaded.sr_chars[i].name - 1] = 0;
+    loaded.sr_chars[i].skin[sizeof loaded.sr_chars[i].skin - 1] = 0;
+    loaded.sr_chars[i].hash[sizeof loaded.sr_chars[i].hash - 1] = 0;
+    if (!loaded.sr_chars[i].nickname[0])
+      snprintf(loaded.sr_chars[i].nickname, sizeof loaded.sr_chars[i].nickname,
+               "SnakeyRain Bot %d", i + 1);
+    if (!loaded.sr_chars[i].name[0])
+      strcpy(loaded.sr_chars[i].name, "SnakeyRain");
+    if (!loaded.sr_chars[i].skin[0])
+      strcpy(loaded.sr_chars[i].skin,
+             "uuuuuuuauuuuuuaauuuuuaaauuuuaaaauuuaaaaauuaaaaaauaaaaaaa"
+             "uuaaaaaauuuaaaaauuuuaaaauuuuuaaauuuuuuaa");
+  }
+  if (loaded.sr_tornado_size < 100 || loaded.sr_tornado_size > 3000)
+    loaded.sr_tornado_size = 2000;
+  if (loaded.sr_tornado_separation < 0 || loaded.sr_tornado_separation > 3000)
+    loaded.sr_tornado_separation = 800;
+  if (loaded.sr_tornado_final_ang < 0 || loaded.sr_tornado_final_ang > 90)
+    loaded.sr_tornado_final_ang = 90;
+  if (!isfinite(loaded.sr_circle_roc) || loaded.sr_circle_roc < 0.0f || loaded.sr_circle_roc > 1.0f)
+    loaded.sr_circle_roc = 0.5f;
+  if (loaded.sr_circle_rot_dir != 0 && loaded.sr_circle_rot_dir != 1)
+    loaded.sr_circle_rot_dir = 1;
+  if (loaded.sr_wigwag_period < 100 || loaded.sr_wigwag_period > 10000)
+    loaded.sr_wigwag_period = 2000;
+  if (loaded.sr_wigwag_amplitude < 0 || loaded.sr_wigwag_amplitude > 62)
+    loaded.sr_wigwag_amplitude = 45;
+  if (loaded.sr_random_rate < 100 || loaded.sr_random_rate > 5000)
+    loaded.sr_random_rate = 1000;
+  loaded.sr_evolve_enabled = !!loaded.sr_evolve_enabled;
+  if (loaded.sr_evolve_bots < 1 || loaded.sr_evolve_bots > 5)
+    loaded.sr_evolve_bots = 1;
+  if (loaded.sr_evolve_time < 10 || loaded.sr_evolve_time > 300)
+    loaded.sr_evolve_time = 30;
+  loaded.sr_rotation_enabled = !!loaded.sr_rotation_enabled;
 
   *usr_settings = loaded;
 }

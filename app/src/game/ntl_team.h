@@ -14,6 +14,8 @@ void ntl_team_panel(tenv* env);
 void ntl_team_destroy(tenv* env);
 void ntl_team_system_message(const char* text);
 void ntl_team_trigger_sos(void);
+/* Makes sure the player's 8-character userid exists (creates it once). */
+void ntl_team_ensure_client_id(tenv* env);
 bool ntl_team_local_sos_active(void);
 int ntl_team_leaderboard_status(const char* nickname, const char* server);
 bool ntl_team_send_text(const char* text);

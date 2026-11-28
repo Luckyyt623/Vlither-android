@@ -1,4 +1,5 @@
 #include "viewport.h"
+#include <math.h>
 
 #include "../user.h"
 
@@ -29,7 +30,19 @@ void ui_viewport(tenv* env) {
 void ui_viewport_resize(tenv* env) {
   tuser_data* usr = env->usr;
   tcontext* ctx = env->ctx;
-  renderer_resize(usr->r, ctx, ctx->size);
+  float rs = 1.0f;
+  if (usr->usrs.ultra_low_graphics) {
+    int pct = usr->usrs.ulg_render_scale_pct;
+    if (pct < 50) pct = 50;
+    if (pct > 100) pct = 100;
+    rs = pct / 100.0f;
+  }
+  ivec2 target = {
+      (int)fmaxf(64.0f, roundf((float)ctx->size[0] * rs)),
+      (int)fmaxf(64.0f, roundf((float)ctx->size[1] * rs))
+  };
+  if (usr->r->size[0] == target[0] && usr->r->size[1] == target[1]) return;
+  renderer_resize(usr->r, ctx, target);
   for (int i = 0; i < ctx->fif; i++)
     igImplVulkan_RemoveTexture(usr->viewport_widget.scene[i]);
   for (int i = 0; i < ctx->fif; i++)

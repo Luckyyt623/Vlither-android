@@ -1,0 +1,4 @@
+Leaderboard style fonts (subsets, glyphs for Unicode text styles only)
+lb_math.ttf      - subset of DejaVu Math TeX Gyre (GUST Font License / Bitstream Vera License), renamed
+lb_smallcaps.ttf - subset of DejaVu Sans (Bitstream Vera License / public domain additions), renamed
+lb_circled.ttf   - subset of GNU FreeFont FreeSans (GPLv3+ with font-embedding exception), renamed

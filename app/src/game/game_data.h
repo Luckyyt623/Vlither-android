@@ -12,7 +12,23 @@
 typedef struct default_skin_data {
   vec3s ec;
   vec3s ppc;
+  float eca;
+  float er;
   float pr;
+  float ed;
+  float esp;
+  float pma;
+  float eo;
+  float swell;
+  bool one_eye;
+  bool jse;
+  bool eac;
+  bool jyt;
+  bool slg;
+  bool drez;
+  int fdhc;
+  int fdtc;
+  int fdl;
 } default_skin_data;
 
 typedef struct leaderboard {
@@ -153,6 +169,10 @@ typedef struct game_data {
     float fr;
     float fvx;
     float fvy;
+    float lav_d;
+    float view_lav;
+    float look_ahead_sx;
+    float look_ahead_sy;
     float bpx1;
     float bpy1;
     float bpx2;
@@ -169,6 +189,8 @@ typedef struct game_data {
     float lkstm;
 
     double play_etm;
+
+    unsigned long long join_ms;
 
     int lsxm;
     int lsym;

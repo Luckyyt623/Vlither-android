@@ -5,6 +5,7 @@
 #include "ntl_tags.h"
 #include "vlither_tags.h"
 #include "live_feed.h"
+#include "special_skins.h"
 
 extern bool g_ntl_skin_peek_active;
 
@@ -58,6 +59,30 @@ static inline void redraw_push_rgb_seg(tuser_data* usr, const snake* o, int j,
                                     gdata->cg_uvs[BLANK_UV],
                                     {c.r, c.g, c.b, alpha}});
   }
+}
+
+static inline vec3s redraw_boost_color(const game_data* gdata, const snake* o,
+                                       int j, bool flat_single) {
+  if (o->cusk && o->rgbsk && o->rgb_len > 0) {
+    vec3s c = redraw_rgb_col(o, flat_single ? 0 : j);
+    float t1 = (c.r + c.g + c.b) / 3.0f;
+    if (t1 <= (24.0f / 255.0f)) {
+      c.r = c.g = c.b = 90.0f / 255.0f;
+    } else {
+      float t2 = (120.0f / 255.0f) / t1;
+      c.r = fminf(1.0f, c.r * t2);
+      c.g = fminf(1.0f, c.g * t2);
+      c.b = fminf(1.0f, c.b * t2);
+    }
+    return c;
+  }
+  if (o->cusk && o->cusk_len > 0) {
+    int cg_id = o->cusk_data[flat_single ? 0 : (j % o->cusk_len)];
+    return gdata->cg_glow_colors[cg_id];
+  }
+  int default_skin_len = gdata->default_skins[o->cv][0];
+  int cg_id = gdata->default_skins[o->cv][1 + (flat_single ? 0 : (j % default_skin_len))];
+  return gdata->cg_glow_colors[cg_id];
 }
 
 static bool redraw_snake_is_teammate(const snake *o,
@@ -397,7 +422,8 @@ void redraw(tenv* env) {
   float shadow_k = usrs->snake_shadow_strength[mode_index];
   if (usrs->performance_mode && shadow_k < 0.6f) shadow_k = 0.6f;
   bool render_food_glow = usrs->food_glow[mode_index] &&
-                          !usrs->performance_mode;
+                          !usrs->performance_mode &&
+                          !usrs->ultra_low_graphics;
 
   if (!gdata->data.dead) {
     if (gdata->data.fvtg > 0) {
@@ -415,6 +441,10 @@ void redraw(tenv* env) {
       snake* me = gdata->data.snakes + (snakes_len - 1);
       gdata->data.view_xx = me->xx + me->fx + gdata->data.fvx;
       gdata->data.view_yy = me->yy + me->fy + gdata->data.fvy;
+      if (user_look_ahead(usrs)) {
+        gdata->data.view_xx += gdata->data.look_ahead_sx / gdata->data.gsc;
+        gdata->data.view_yy += gdata->data.look_ahead_sy / gdata->data.gsc;
+      }
     }
 
     gdata->data.bpx1 = gdata->data.view_xx - (mww2 / gdata->data.gsc + 84);
@@ -607,14 +637,16 @@ void redraw(tenv* env) {
                                     15 -
                                 5) /
                     1;
-        score = GLM_MIN(GLM_MAX(score, 0), 999999);
-        double score_rep = score / 1000.0;
-        char nk_label_buff[MAX_NICKNAME_LEN + 1 + 7 + 1] = {0};
-        char score_rep_str[9] = {0};
-        sprintf(score_rep_str, usrs->mode_nicks_plus[mode_index]
-                                   ? " @%.1fK" : " %.1fK",
-                score_rep);
-        sprintf(nk_label_buff, "%s%s", o->nk, score_rep_str);
+        score = GLM_MAX(score, 0);
+        /* Buffers are sized for the longest possible text, and snprintf is
+           used so a huge score (1M+) can never overflow them. */
+        char nk_label_buff[MAX_NICKNAME_LEN + 1 + 24] = {0};
+        char score_rep_str[24] = {0};
+        const bool nicks_plus = usrs->mode_nicks_plus[mode_index];
+        snprintf(score_rep_str, sizeof score_rep_str,
+                 nicks_plus ? " @%d" : " %d", score);
+        snprintf(nk_label_buff, sizeof nk_label_buff, "%s%s", o->nk,
+                 score_rep_str);
 
         if (o->id != gdata->data.snake_id || usrs->show_own_nickname_ingame) {
           float ntx = o->xx + o->fx;
@@ -782,7 +814,19 @@ void redraw(tenv* env) {
           eff_qsm = 1.0f;
         bool orb_tex_ok = usr->r && usr->r->orb_atlas;
 
+        bool low_graphics = usrs->performance_mode ||
+                            usrs->ultra_low_graphics ||
+                            usrs->mode_graphics_preset[mode_index] == 1 ||
+                            usrs->mode_graphics_preset[mode_index] == 2 ||
+                            snake_render_mode != 0;
+        int dfs_idx = (1 - o->cusk) * (1 + (o->cv % NUM_DEFAULT_SKINS));
+        default_skin_data* dfs = gdata->dfs + dfs_idx;
+        bool use_special = !low_graphics && !o->cusk;
+        bool drez = use_special && dfs->drez;
+        float swell = use_special ? dfs->swell : 0.0f;
+
         float mct = 6 / (eff_qsm * o->sep / 6.0f);
+        if (drez) mct *= 2.0f;
 
         float omct = mct;
         float rmct = 1 / mct;
@@ -1055,16 +1099,22 @@ void redraw(tenv* env) {
         }
 
         float lpx = 0, lpy = 0;
+        int rezc = 0;
         for (j = 0; j < q; j++) {
           px = o->gptz[(int)j].xx;
           py = o->gptz[(int)j].yy;
           gdata->data.pbx[bp] = px;
           gdata->data.pby[bp] = py;
           gdata->data.pba[bp] = 0;
+          gdata->data.pbu[bp] = 0;
+          if (drez) {
+            rezc--;
+            if (rezc <= 0) rezc = 3;
+          }
 
           if (px >= gdata->data.bpx1 && py >= gdata->data.bpy1 &&
               px <= gdata->data.bpx2 && py <= gdata->data.bpy2)
-            gdata->data.pbu[bp] = 2;
+            gdata->data.pbu[bp] = (drez && rezc != 3) ? 1 : 2;
 
           if (bp >= 1) {
             tx = px - lpx;
@@ -1083,6 +1133,7 @@ void redraw(tenv* env) {
           o->wehang = o->ang;
 
         float shsz = gdata->data.gsc * lsz * 1.5f;
+        float a_lin = a;
         a *= a;
 
         float om = 0;
@@ -1187,9 +1238,12 @@ void redraw(tenv* env) {
                     float fiy =
                         ((ty - gdata->data.view_yy) * gdata->data.gsc) + mhh2;
 
+                    float k_shsz = (k < 4 && swell > 0.0f)
+                                       ? shsz * (1.0f + (4.0f - k) * swell)
+                                       : shsz;
                     bp_renderer_push(
                         usr->r->bpr,
-                        &(bp_instance){{fix - shsz, fiy - shsz, 2 * shsz,
+                        &(bp_instance){{fix - k_shsz, fiy - k_shsz, 2 * k_shsz,
                                         gdata->data.pba[(int)j]},
                                        gdata->SHADOW_UV,
                                        {0, 0, 0, shadow_strength * a}});
@@ -1206,14 +1260,41 @@ void redraw(tenv* env) {
                     gdata
                         ->default_skins[o->cv][1 + ((int)j % default_skin_len)];
                 float se = gdata->worm_effect[(int)j % WORM_EFFECT_LEN];
+                float seg_lsz = (j < 4 && swell > 0.0f)
+                                    ? lsz * (1.0f + (4.0f - j) * swell)
+                                    : lsz;
 
                 bp_renderer_push(usr->r->bpr,
-                                 &(bp_instance){{fix - (gdata->data.gsc * lsz),
-                                                 fiy - (gdata->data.gsc * lsz),
-                                                 gdata->data.gsc * 2 * lsz,
+                                 &(bp_instance){{fix - (gdata->data.gsc * seg_lsz),
+                                                 fiy - (gdata->data.gsc * seg_lsz),
+                                                 gdata->data.gsc * 2 * seg_lsz,
                                                  gdata->data.pba[(int)j]},
                                                 gdata->cg_uvs[cg_id],
                                                 {se, se, se, a * skin_alpha}});
+                if (use_special && dfs->fdhc >= 0 && j < dfs->fdl) {
+                  float fdam = 1.0f - j / (float)dfs->fdl;
+                  float tsz = (1.0f + 0.05f * fdam) * seg_lsz;
+                  bp_renderer_push(
+                      usr->r->bpr,
+                      &(bp_instance){{fix - (gdata->data.gsc * tsz),
+                                      fiy - (gdata->data.gsc * tsz),
+                                      gdata->data.gsc * 2 * tsz,
+                                      gdata->data.pba[(int)j]},
+                                     gdata->cg_uvs[dfs->fdhc],
+                                     {1.0f, 1.0f, 1.0f, a * fdam * skin_alpha}});
+                }
+                if (use_special && dfs->fdtc >= 0 && j > bp - dfs->fdl) {
+                  float fdam = 1.0f - (bp - j) / (float)dfs->fdl;
+                  float tsz = (1.0f + 0.05f * fdam) * seg_lsz;
+                  bp_renderer_push(
+                      usr->r->bpr,
+                      &(bp_instance){{fix - (gdata->data.gsc * tsz),
+                                      fiy - (gdata->data.gsc * tsz),
+                                      gdata->data.gsc * 2 * tsz,
+                                      gdata->data.pba[(int)j]},
+                                     gdata->cg_uvs[dfs->fdtc],
+                                     {1.0f, 1.0f, 1.0f, a * fdam * skin_alpha}});
+                }
               }
           }
         } else if (snake_render_mode == 1) {
@@ -1583,415 +1664,250 @@ void redraw(tenv* env) {
         }
 
         if (mode->death_effect && o->dead) {
-          float falf = (.15 + .15 * fabsf(sinf(5 * PI * o->dead_amt))) *
-                       sinf(PI * o->dead_amt);
-          float dsz = gdata->data.gsc * lsz;
+          if (snake_render_mode == 3) {
+            float falf = (0.5f + 0.5f * fabsf(sinf(5.0f * PI * o->dead_amt))) *
+                         sinf(PI * o->dead_amt);
+            ImDrawList* dl = igGetWindowDrawList();
+            ImVec2 dbuf[SKINLESS_RUN];
+            int dn = 0;
+            int dcont = 0;
+            float dwidth = 2.0f * lsz * gdata->data.gsc;
+            ImU32 dcol = igColorConvertFloat4ToU32(
+                (ImVec4){1.0f, 0.8f, 0.6f, falf});
+            for (int di = 0; di <= bp; ++di) {
+              int live = di < bp && gdata->data.pbu[di] >= 1;
+              if (live && dn < SKINLESS_RUN) {
+                dbuf[dn].x = mww2 + (gdata->data.pbx[di] - gdata->data.view_xx) *
+                                        gdata->data.gsc;
+                dbuf[dn].y = mhh2 + (gdata->data.pby[di] - gdata->data.view_yy) *
+                                        gdata->data.gsc;
+                dn += 1;
+                if (dn < SKINLESS_RUN) continue;
+              }
+              if (dn >= 1)
+                draw_skinless_run(dl, dbuf, dn, dcol, dwidth, !dcont, !live);
+              if (live) {
+                dbuf[0] = dbuf[dn > 0 ? dn - 1 : 0];
+                dn = 1;
+                dcont = 1;
+              } else {
+                dn = 0;
+                dcont = 0;
+              }
+            }
+          } else {
+            float falf = (0.15f + 0.15f * fabsf(sinf(5.0f * PI * o->dead_amt))) *
+                         sinf(PI * o->dead_amt);
+            float dsz = gdata->data.gsc * lsz;
+            bool first_d = true;
+            for (j = bp - 1; j >= 0; j--)
+              if (gdata->data.pbu[(int)j] == 2) {
+                ox = tx;
+                oy = ty;
+                tx = gdata->data.pbx[(int)j];
+                ty = gdata->data.pby[(int)j];
+                if (first_d) {
+                  d2 = 1.0f;
+                  first_d = false;
+                } else {
+                  d2 = fabsf(tx - ox) + fabsf(ty - oy);
+                  d2 /= 6.0f;
+                  if (d2 > 1.0f) d2 = 1.0f;
+                }
+                float tsz = (j < 4 && swell > 0.0f)
+                                ? dsz * (1.0f + (4.0f - j) * swell)
+                                : dsz;
+                float draw_r = tsz * 1.45f;
+                float alpha =
+                    2.5f * d2 * falf *
+                    (0.6f + 0.4f * cosf(j / 4.0f - 15.0f * o->dead_amt));
+                float fix =
+                    ((tx - gdata->data.view_xx) * gdata->data.gsc) + mww2;
+                float fiy =
+                    ((ty - gdata->data.view_yy) * gdata->data.gsc) + mhh2;
+                bst_renderer_push(
+                    usr->r->bsta,
+                    &(bst_instance){{fix - draw_r, fiy - draw_r, draw_r * 2.0f},
+                                    {1.0f, 0.6f, 0.4f, alpha}});
+              }
+          }
+        }
 
+        if (mode->show_boost && !usrs->ultra_low_graphics && o->tsp > o->fsp) {
+          m = a_lin *
+              fmaxf(0.0f, fminf(1.0f, (o->tsp - o->ssp) / (o->msp - o->ssp)));
+          om = m * 0.37f;
+          mr = powf(m, 0.5f);
+          float dj = drez ? 12.0f : 4.0f;
+          bool flat_single = (snake_render_mode == 2);
+
+          float glsz = mode->boost_type == 0
+                           ? 1.5f * gdata->data.gsc * lsz *
+                                 (1.0f + (62.0f / 32.0f - 1.0f) * mr)
+                           : (2.0f + mr) * gdata->data.gsc * lsz;
+          float strength = mode->boost_type == 0
+                               ? mode->boost_strength
+                               : (1.0f + mode->boost_strength);
+          bool first_b = true;
           for (j = bp - 1; j >= 0; j--)
             if (gdata->data.pbu[(int)j] == 2) {
               ox = tx;
               oy = ty;
               tx = gdata->data.pbx[(int)j];
               ty = gdata->data.pby[(int)j];
-              if (tx > ox)
-                d2 = tx - ox;
-              else
-                d2 = ox - tx;
-              if (ty > oy)
-                d2 += ty - oy;
-              else
-                d2 += oy - ty;
-              d2 /= 6;
-              if (d2 > 1) d2 = 1;
-              px = gdata->data.pbx[(int)j];
-              py = gdata->data.pby[(int)j];
-              float alpha =
-                  d2 * falf * (.6 + .4 * cosf(j / 4 - 15 * o->dead_amt));
-
-              float fix = ((px - gdata->data.view_xx) * gdata->data.gsc) + mww2;
-              float fiy = ((py - gdata->data.view_yy) * gdata->data.gsc) + mhh2;
-
-              bp_renderer_push(
-                  usr->r->bpr,
-                  &(bp_instance){{fix - dsz, fiy - dsz, dsz * 2, 0},
-                                 gdata->cg_uvs[BLANK_UV],
-                                 {1, 1, 1, alpha * 0.5f}});
-            }
-        }
-
-        if (mode->show_boost) {
-          if (snake_render_mode == 2) {
-            if (o->tsp > o->fsp) {
-              m = a * fmaxf(0, fminf(1, (o->tsp - o->ssp) / (o->msp - o->ssp)));
-              om = m * .37;
-              mr = powf(m, .5);
-              float glsz = (1 + mode->boost_type + mr) * gdata->data.gsc * lsz;
-              float strength = 1 + mode->boost_type * mode->boost_strength;
-
-              if (o->cusk) {
-                for (j = bp - 1; j >= 0; j--)
-                  if (gdata->data.pbu[(int)j] == 2) {
-                    ox = tx;
-                    oy = ty;
-                    tx = gdata->data.pbx[(int)j];
-                    ty = gdata->data.pby[(int)j];
-                    if (tx > ox)
-                      d2 = tx - ox;
-                    else
-                      d2 = ox - tx;
-                    if (ty > oy)
-                      d2 += ty - oy;
-                    else
-                      d2 += oy - ty;
-                    d2 /= 6;
-                    if (d2 > 1) d2 = 1;
-
-                    float fix =
-                        (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
-                    float fiy =
-                        (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-
-                    float alpha = strength * d2 * a * mr * .38 *
-                                  (.6 + .4 * cosf(j / 4 - 1.15 * o->sfr));
-                    int cg_id = o->cusk_data[0];
-                    vec3s* shc = gdata->cg_glow_colors + cg_id;
-
-                    bst_renderer_push(
-                        usr->r->bstb,
-                        &(bst_instance){{fix - glsz, fiy - glsz, 2 * glsz},
-                                        {shc->r, shc->g, shc->b, alpha}});
-                  }
+              if (first_b) {
+                d2 = 1.0f;
+                first_b = false;
               } else {
-                for (j = bp - 1; j >= 0; j--)
-                  if (gdata->data.pbu[(int)j] == 2) {
-                    ox = tx;
-                    oy = ty;
-                    tx = gdata->data.pbx[(int)j];
-                    ty = gdata->data.pby[(int)j];
-                    if (tx > ox)
-                      d2 = tx - ox;
-                    else
-                      d2 = ox - tx;
-                    if (ty > oy)
-                      d2 += ty - oy;
-                    else
-                      d2 += oy - ty;
-                    d2 /= 6;
-                    if (d2 > 1) d2 = 1;
-
-                    float fix =
-                        (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
-                    float fiy =
-                        (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-
-                    float alpha = strength * d2 * a * mr * .38 *
-                                  (.6 + .4 * cosf(j / 4 - 1.15 * o->sfr));
-
-                    int default_skin_len = gdata->default_skins[o->cv][0];
-                    int cg_id = gdata->default_skins[o->cv][1];
-                    vec3s* shc = gdata->cg_glow_colors + cg_id;
-
-                    bst_renderer_push(
-                        usr->r->bstb,
-                        &(bst_instance){{fix - glsz, fiy - glsz, 2 * glsz},
-                                        {shc->r, shc->g, shc->b, alpha}});
-                  }
+                d2 = fabsf(tx - ox) + fabsf(ty - oy);
+                d2 /= 6.0f;
+                if (d2 > 1.0f) d2 = 1.0f;
               }
+              float tsz = (j < 4 && swell > 0.0f)
+                              ? glsz * (1.0f + (4.0f - j) * swell)
+                              : glsz;
+              float draw_r = tsz * 1.25f;
+              float fix = (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
+              float fiy = (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
+              float alpha = strength * 2.5f * d2 * a * mr * 0.38f *
+                            (0.6f + 0.4f * cosf(j / dj - 1.15f * o->sfr));
+              vec3s shc = redraw_boost_color(gdata, o, (int)j, flat_single);
+              bst_renderer_push(
+                  usr->r->bstb,
+                  &(bst_instance){{fix - draw_r, fiy - draw_r, 2.0f * draw_r},
+                                  {shc.r, shc.g, shc.b, alpha}});
             }
 
-            if (mode->boost_type == 0 && o->tsp > o->fsp) {
-              float glsz = lsz * 3 * gdata->data.gsc;
-              float strength = 0.7f * mode->boost_strength;
-
-              if (o->cusk) {
-                for (j = bp - 1; j >= 0; j--)
-                  if (gdata->data.pbu[(int)j] == 2) {
-                    ox = tx;
-                    oy = ty;
-                    tx = gdata->data.pbx[(int)j];
-                    ty = gdata->data.pby[(int)j];
-                    if (tx > ox)
-                      d2 = tx - ox;
-                    else
-                      d2 = ox - tx;
-                    if (ty > oy)
-                      d2 += ty - oy;
-                    else
-                      d2 += oy - ty;
-                    d2 /= 6;
-                    if (d2 > 1) d2 = 1;
-
-                    float fix =
-                        (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
-                    float fiy =
-                        (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-
-                    float alpha = strength * d2 * a * om *
-                                  (.5 + .5 * cosf(j / 4 - o->sfr));
-                    int cg_id = o->cusk_data[0];
-                    vec3s* shc = gdata->cg_glow_colors + cg_id;
-
-                    bst_renderer_push(
-                        usr->r->bsta,
-                        &(bst_instance){{fix - glsz, fiy - glsz, 2 * glsz},
-                                        {shc->r, shc->g, shc->b, alpha}});
-                  }
-              } else {
-                for (j = bp - 1; j >= 0; j--)
-                  if (gdata->data.pbu[(int)j] == 2) {
-                    ox = tx;
-                    oy = ty;
-                    tx = gdata->data.pbx[(int)j];
-                    ty = gdata->data.pby[(int)j];
-                    if (tx > ox)
-                      d2 = tx - ox;
-                    else
-                      d2 = ox - tx;
-                    if (ty > oy)
-                      d2 += ty - oy;
-                    else
-                      d2 += oy - ty;
-                    d2 /= 6;
-                    if (d2 > 1) d2 = 1;
-
-                    float fix =
-                        (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
-                    float fiy =
-                        (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-
-                    float alpha = strength * d2 * a * om *
-                                  (.5 + .5 * cosf(j / 4 - o->sfr));
-
-                    int default_skin_len = gdata->default_skins[o->cv][0];
-                    int cg_id = gdata->default_skins[o->cv][1];
-                    vec3s* shc = gdata->cg_glow_colors + cg_id;
-
-                    bst_renderer_push(
-                        usr->r->bsta,
-                        &(bst_instance){{fix - glsz, fiy - glsz, 2 * glsz},
-                                        {shc->r, shc->g, shc->b, alpha}});
-                  }
+          if (mode->boost_type == 0) {
+            float over_glsz = lsz * 2.0f * gdata->data.gsc;
+            bool first_a = true;
+            for (j = bp - 1; j >= 0; j--)
+              if (gdata->data.pbu[(int)j] == 2) {
+                ox = tx;
+                oy = ty;
+                tx = gdata->data.pbx[(int)j];
+                ty = gdata->data.pby[(int)j];
+                if (first_a) {
+                  d2 = 1.0f;
+                  first_a = false;
+                } else {
+                  d2 = fabsf(tx - ox) + fabsf(ty - oy);
+                  d2 /= 6.0f;
+                  if (d2 > 1.0f) d2 = 1.0f;
+                }
+                float tsz = (j < 4 && swell > 0.0f)
+                                ? over_glsz * (1.0f + (4.0f - j) * swell)
+                                : over_glsz;
+                float draw_r = tsz * 1.25f;
+                float fix = (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
+                float fiy = (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
+                float alpha = mode->boost_strength * 2.5f * d2 * a * om *
+                              (0.5f + 0.5f * cosf(j / dj - o->sfr));
+                vec3s shc = redraw_boost_color(gdata, o, (int)j, flat_single);
+                bst_renderer_push(
+                    usr->r->bsta,
+                    &(bst_instance){{fix - draw_r, fiy - draw_r, 2.0f * draw_r},
+                                    {shc.r, shc.g, shc.b, alpha}});
               }
-            }
-          } else {
-
-            if (o->tsp > o->fsp) {
-              m = a * fmaxf(0, fminf(1, (o->tsp - o->ssp) / (o->msp - o->ssp)));
-              om = m * .37;
-              mr = powf(m, .5);
-              float glsz = (1 + mode->boost_type + mr) * gdata->data.gsc * lsz;
-              float strength = 1 + mode->boost_type * mode->boost_strength;
-
-              if (o->cusk) {
-                for (j = bp - 1; j >= 0; j--)
-                  if (gdata->data.pbu[(int)j] == 2) {
-                    ox = tx;
-                    oy = ty;
-                    tx = gdata->data.pbx[(int)j];
-                    ty = gdata->data.pby[(int)j];
-                    if (tx > ox)
-                      d2 = tx - ox;
-                    else
-                      d2 = ox - tx;
-                    if (ty > oy)
-                      d2 += ty - oy;
-                    else
-                      d2 += oy - ty;
-                    d2 /= 6;
-                    if (d2 > 1) d2 = 1;
-
-                    float fix =
-                        (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
-                    float fiy =
-                        (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-
-                    float alpha = strength * d2 * a * mr * .38 *
-                                  (.6 + .4 * cosf(j / 4 - 1.15 * o->sfr));
-                    int cg_id = o->cusk_data[(int)j % o->cusk_len];
-                    vec3s* shc = gdata->cg_glow_colors + cg_id;
-
-                    bst_renderer_push(
-                        usr->r->bstb,
-                        &(bst_instance){{fix - glsz, fiy - glsz, 2 * glsz},
-                                        {shc->r, shc->g, shc->b, alpha}});
-                  }
-              } else {
-                for (j = bp - 1; j >= 0; j--)
-                  if (gdata->data.pbu[(int)j] == 2) {
-                    ox = tx;
-                    oy = ty;
-                    tx = gdata->data.pbx[(int)j];
-                    ty = gdata->data.pby[(int)j];
-                    if (tx > ox)
-                      d2 = tx - ox;
-                    else
-                      d2 = ox - tx;
-                    if (ty > oy)
-                      d2 += ty - oy;
-                    else
-                      d2 += oy - ty;
-                    d2 /= 6;
-                    if (d2 > 1) d2 = 1;
-
-                    float fix =
-                        (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
-                    float fiy =
-                        (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-
-                    float alpha = strength * d2 * a * mr * .38 *
-                                  (.6 + .4 * cosf(j / 4 - 1.15 * o->sfr));
-
-                    int default_skin_len = gdata->default_skins[o->cv][0];
-                    int cg_id =
-                        gdata->default_skins[o->cv]
-                                            [1 + ((int)j % default_skin_len)];
-                    vec3s* shc = gdata->cg_glow_colors + cg_id;
-
-                    bst_renderer_push(
-                        usr->r->bstb,
-                        &(bst_instance){{fix - glsz, fiy - glsz, 2 * glsz},
-                                        {shc->r, shc->g, shc->b, alpha}});
-                  }
-              }
-            }
-
-            if (mode->boost_type == 0 && o->tsp > o->fsp) {
-              float glsz = lsz * 3 * gdata->data.gsc;
-              float strength = 0.7f * mode->boost_strength;
-
-              if (o->cusk) {
-                for (j = bp - 1; j >= 0; j--)
-                  if (gdata->data.pbu[(int)j] == 2) {
-                    ox = tx;
-                    oy = ty;
-                    tx = gdata->data.pbx[(int)j];
-                    ty = gdata->data.pby[(int)j];
-                    if (tx > ox)
-                      d2 = tx - ox;
-                    else
-                      d2 = ox - tx;
-                    if (ty > oy)
-                      d2 += ty - oy;
-                    else
-                      d2 += oy - ty;
-                    d2 /= 6;
-                    if (d2 > 1) d2 = 1;
-
-                    float fix =
-                        (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
-                    float fiy =
-                        (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-
-                    float alpha = strength * d2 * a * om *
-                                  (.5 + .5 * cosf(j / 4 - o->sfr));
-                    int cg_id = o->cusk_data[(int)j % o->cusk_len];
-                    vec3s* shc = gdata->cg_glow_colors + cg_id;
-
-                    bst_renderer_push(
-                        usr->r->bsta,
-                        &(bst_instance){{fix - glsz, fiy - glsz, 2 * glsz},
-                                        {shc->r, shc->g, shc->b, alpha}});
-                  }
-              } else {
-                for (j = bp - 1; j >= 0; j--)
-                  if (gdata->data.pbu[(int)j] == 2) {
-                    ox = tx;
-                    oy = ty;
-                    tx = gdata->data.pbx[(int)j];
-                    ty = gdata->data.pby[(int)j];
-                    if (tx > ox)
-                      d2 = tx - ox;
-                    else
-                      d2 = ox - tx;
-                    if (ty > oy)
-                      d2 += ty - oy;
-                    else
-                      d2 += oy - ty;
-                    d2 /= 6;
-                    if (d2 > 1) d2 = 1;
-
-                    float fix =
-                        (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
-                    float fiy =
-                        (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-
-                    float alpha = strength * d2 * a * om *
-                                  (.5 + .5 * cosf(j / 4 - o->sfr));
-
-                    int default_skin_len = gdata->default_skins[o->cv][0];
-                    int cg_id =
-                        gdata->default_skins[o->cv]
-                                            [1 + ((int)j % default_skin_len)];
-                    vec3s* shc = gdata->cg_glow_colors + cg_id;
-
-                    bst_renderer_push(
-                        usr->r->bsta,
-                        &(bst_instance){{fix - glsz, fiy - glsz, 2 * glsz},
-                                        {shc->r, shc->g, shc->b, alpha}});
-                  }
-              }
-            }
           }
         }
 
-        float ed = 6 * ssc;
-        float esp = 6 * ssc;
-        float er = 6;
-        default_skin_data* dfs = gdata->dfs + ((1 - o->cusk) * (1 + o->cv));
-        float pr = dfs->pr;
+        if (use_special) {
+          const ss_antenna_def* adef =
+              ss_antenna_for_cv(o->cv % NUM_DEFAULT_SKINS);
+          if (adef) {
+            ss_antenna_frame(env, usr, o, adef, hx, hy, a, mww2, mhh2);
+          } else {
+            o->antenna_shown = false;
+          }
+        }
+
+        float ed = (use_special ? dfs->ed : 6.0f) * ssc;
+        float esp = (use_special ? dfs->esp : 6.0f) * ssc;
+        float er = use_special ? dfs->er : 6.0f;
+        float pr = use_special ? dfs->pr : (o->cusk ? 3.5f : dfs->pr);
         float iris_r = er * ssc * gdata->data.gsc;
         float pupil_r = pr * ssc * gdata->data.gsc;
-
-        float ex = cosf(fang) * ed + cosf(fang - PI / 2) * (esp + .5);
-        float ey = sinf(fang) * ed + sinf(fang - PI / 2) * (esp + .5);
-
         float ea = mode->death_effect
-                       ? o->alive_amt * o->alive_amt * sqrtf(1 - o->dead_amt)
+                       ? o->alive_amt * o->alive_amt * sqrtf(1.0f - o->dead_amt)
                        : a;
+        float shx = mww2 + (hx - gdata->data.view_xx) * gdata->data.gsc;
+        float shy = mhh2 + (hy - gdata->data.view_yy) * gdata->data.gsc;
 
-        float eye_x[4], eye_y[4];
-        eye_x[0] = mww2 + (ex + hx - gdata->data.view_xx) * gdata->data.gsc;
-        eye_y[0] = mhh2 + (ey + hy - gdata->data.view_yy) * gdata->data.gsc;
-
-        ex = cosf(fang) * ed + cosf(fang + PI / 2) * (esp + .5);
-        ey = sinf(fang) * ed + sinf(fang + PI / 2) * (esp + .5);
-        eye_x[1] = mww2 + (ex + hx - gdata->data.view_xx) * gdata->data.gsc;
-        eye_y[1] = mhh2 + (ey + hy - gdata->data.view_yy) * gdata->data.gsc;
-
-        ex = cosf(fang) * (ed + .5) + o->rex * ssc + cosf(fang - PI / 2) * esp;
-        ey = sinf(fang) * (ed + .5) + o->rey * ssc + sinf(fang - PI / 2) * esp;
-        eye_x[2] = mww2 + (ex + hx - gdata->data.view_xx) * gdata->data.gsc;
-        eye_y[2] = mhh2 + (ey + hy - gdata->data.view_yy) * gdata->data.gsc;
-
-        ex = cosf(fang) * (ed + .5) + o->rex * ssc + cosf(fang + PI / 2) * esp;
-        ey = sinf(fang) * (ed + .5) + o->rey * ssc + sinf(fang + PI / 2) * esp;
-        eye_x[3] = mww2 + (ex + hx - gdata->data.view_xx) * gdata->data.gsc;
-        eye_y[3] = mhh2 + (ey + hy - gdata->data.view_yy) * gdata->data.gsc;
-
-        if (snake_render_mode == 3) {
-          ImDrawList* eye_dl = igGetWindowDrawList();
-          for (int ei = 0; ei < 4; ei++) {
-            float er_px = ei < 2 ? iris_r : pupil_r;
-            ImVec4 ec4 = ei < 2
-                ? (ImVec4){dfs->ec.r, dfs->ec.g, dfs->ec.b, ea}
-                : (ImVec4){dfs->ppc.r, dfs->ppc.g, dfs->ppc.b, ea};
-            ImDrawList_AddCircleFilled(eye_dl, (ImVec2){eye_x[ei], eye_y[ei]},
-                                       er_px, igColorConvertFloat4ToU32(ec4),
-                                       24);
-          }
+        if (use_special && dfs->one_eye) {
+          ss_draw_one_eye(usr, shx, shy, fang, ssc, gdata->data.gsc, o->rex,
+                          o->rey, ea);
         } else {
-          for (int ei = 0; ei < 4; ei++) {
-            float er_px = ei < 2 ? iris_r : pupil_r;
-            vec3s ecol = ei < 2 ? dfs->ec : dfs->ppc;
-            bp_renderer_push(
-                usr->r->bpr,
-                &(bp_instance){{eye_x[ei] - er_px, eye_y[ei] - er_px,
-                                er_px * 2, 0},
-                               gdata->cg_uvs[BLANK_UV],
-                               {ecol.r, ecol.g, ecol.b, ea}});
+          if (use_special && dfs->slg) {
+            ss_draw_slg_stalks(env, usr, shx, shy, fang, ssc, gdata->data.gsc, ea);
+          }
+          if (!(use_special && dfs->eac)) {
+            float ex = cosf(fang) * ed + cosf(fang - PI / 2) * (esp + .5);
+            float ey = sinf(fang) * ed + sinf(fang - PI / 2) * (esp + .5);
+
+            float eye_x[4], eye_y[4];
+            eye_x[0] = mww2 + (ex + hx - gdata->data.view_xx) * gdata->data.gsc;
+            eye_y[0] = mhh2 + (ey + hy - gdata->data.view_yy) * gdata->data.gsc;
+
+            ex = cosf(fang) * ed + cosf(fang + PI / 2) * (esp + .5);
+            ey = sinf(fang) * ed + sinf(fang + PI / 2) * (esp + .5);
+            eye_x[1] = mww2 + (ex + hx - gdata->data.view_xx) * gdata->data.gsc;
+            eye_y[1] = mhh2 + (ey + hy - gdata->data.view_yy) * gdata->data.gsc;
+
+            ex = cosf(fang) * (ed + .5) + o->rex * ssc +
+                 cosf(fang - PI / 2) * esp;
+            ey = sinf(fang) * (ed + .5) + o->rey * ssc +
+                 sinf(fang - PI / 2) * esp;
+            eye_x[2] = mww2 + (ex + hx - gdata->data.view_xx) * gdata->data.gsc;
+            eye_y[2] = mhh2 + (ey + hy - gdata->data.view_yy) * gdata->data.gsc;
+
+            ex = cosf(fang) * (ed + .5) + o->rex * ssc +
+                 cosf(fang + PI / 2) * esp;
+            ey = sinf(fang) * (ed + .5) + o->rey * ssc +
+                 sinf(fang + PI / 2) * esp;
+            eye_x[3] = mww2 + (ex + hx - gdata->data.view_xx) * gdata->data.gsc;
+            eye_y[3] = mhh2 + (ey + hy - gdata->data.view_yy) * gdata->data.gsc;
+
+            float eye_a = ea * dfs->eca;
+            if (snake_render_mode == 3) {
+              ImDrawList* eye_dl = igGetWindowDrawList();
+              for (int ei = 0; ei < 4; ei++) {
+                float er_px = ei < 2 ? iris_r : pupil_r;
+                ImVec4 ec4 = ei < 2
+                    ? (ImVec4){dfs->ec.r, dfs->ec.g, dfs->ec.b, eye_a}
+                    : (ImVec4){dfs->ppc.r, dfs->ppc.g, dfs->ppc.b, ea};
+                ImDrawList_AddCircleFilled(eye_dl, (ImVec2){eye_x[ei], eye_y[ei]},
+                                           er_px, igColorConvertFloat4ToU32(ec4),
+                                           24);
+              }
+            } else {
+              if (use_special && dfs->eo > 0.0f) {
+                float out_r = iris_r + dfs->eo * 0.5f * gdata->data.gsc;
+                for (int ei = 0; ei < 2; ei++) {
+                  ss_push_circle(usr, eye_x[ei], eye_y[ei], out_r,
+                                 (vec4s){0.0f, 0.0f, 0.0f, eye_a});
+                }
+              }
+              for (int ei = 0; ei < 4; ei++) {
+                float er_px = ei < 2 ? iris_r : pupil_r;
+                vec3s ecol = ei < 2 ? dfs->ec : dfs->ppc;
+                float calpha = ei < 2 ? eye_a : ea;
+                bp_renderer_push(
+                    usr->r->bpr,
+                    &(bp_instance){{eye_x[ei] - er_px, eye_y[ei] - er_px,
+                                    er_px * 2, 0},
+                                   gdata->cg_uvs[BLANK_UV],
+                                   {ecol.r, ecol.g, ecol.b, calpha}});
+              }
+            }
+          }
+          if (use_special && dfs->jyt) {
+            ss_draw_jyt_face(env, usr, shx, shy, fang, ssc, gdata->data.gsc, o->rex,
+                             o->rey, ea);
           }
         }
 
+        float ex = 0, ey = 0;
         bool hide_own_cosmetic = usrs->ntl_stealth_mode &&
                                  o->id == gdata->data.snake_id;
         bool hide_enemy_cosmetic =
@@ -2020,7 +1936,7 @@ void redraw(tenv* env) {
   igPopFont();
 
   ntl_tags_begin_frame();
-  if (usrs->show_tags) {
+  if (usrs->show_tags && !MODE_TAGS_OFF(usrs, mode_index)) {
     int tag_snakes_len = tdarray_length(gdata->data.snakes);
     for (int i = tag_snakes_len - 1; i >= 0; --i) {
       snake* tagged = &gdata->data.snakes[i];

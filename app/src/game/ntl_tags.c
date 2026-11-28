@@ -25,6 +25,17 @@
 #define NTL_TAG_AUTH_PATH "/tags/tag"
 #define NTL_TAG_CATALOG_PATH "/tags/cstags"
 #define NTL_TAG_FIXED_CATALOG_PATH "/tags/fstags"
+#define NTL_MOD_VERSION "9.79"
+#define NTL_BROWSER_UA "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+#define NTL_BROWSER_HTTP_HEADERS \
+  "Host: " NTL_TAG_HOST "\r\n" \
+  "User-Agent: " NTL_BROWSER_UA "\r\n" \
+  "Origin: https://slither.io\r\n" \
+  "Referer: https://slither.io/\r\n" \
+  "Accept-Language: en-US,en;q=0.9\r\n" \
+  "Sec-Fetch-Site: cross-site\r\n" \
+  "Sec-Fetch-Mode: cors\r\n" \
+  "Sec-Fetch-Dest: empty\r\n"
 #define NTL_TAG_RECONNECT_SECONDS 1.2
 #define NTL_TAG_POSITION_SECONDS 1.0
 #define NTL_TAG_CATALOG_RETRY_SECONDS 60.0
@@ -157,6 +168,16 @@ static const ntl_tag_atlas_entry *find_atlas_entry(int id) {
     if (NTL_TAG_ATLAS_ENTRIES[i].id == id) return &NTL_TAG_ATLAS_ENTRIES[i];
   return NULL;
 }
+
+typedef struct skin_image {
+  texture *tex;
+  VkDescriptorSet ds;
+  double next_try;
+} skin_image;
+
+static skin_image SKIN_IMAGES[NTL_SKIN_IMG_COUNT];
+static const char *const SKIN_IMAGE_PATHS[NTL_SKIN_IMG_COUNT] = {
+    "app/res/textures/jmou3.png", "app/res/textures/sest5.png"};
 
 static const ntl_tag_def *main_tag_lookup(int id) {
   int lo = 0, hi = NTL_TAG_COUNT - 1;
@@ -643,11 +664,8 @@ static void authz_cb(struct mg_connection *c, int ev, void *ev_data) {
                       us->ntl_tag_id, us->ntl_tag_password_md5);
     mg_printf(c,
               "POST /tags/authorizetags.php HTTP/1.1\r\n"
-              "Host: " NTL_TAG_HOST "\r\n"
-              "User-Agent: Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 "
-              "Chrome/131.0 Mobile Safari/537.36\r\n"
-              "Origin: https://slither.io\r\n"
-              "Referer: https://slither.io/\r\n"
+              NTL_BROWSER_HTTP_HEADERS
+              "Accept: */*\r\n"
               "Content-Type: application/json\r\n"
               "Content-Length: %d\r\n"
               "Connection: close\r\n\r\n%s",
@@ -702,11 +720,7 @@ static void auth_cb(struct mg_connection *c, int ev, void *ev_data) {
                   sizeof pass_enc);
     mg_printf(c,
               "GET " NTL_TAG_AUTH_PATH "?id=%d&pass=%s HTTP/1.1\r\n"
-              "Host: " NTL_TAG_HOST "\r\n"
-              "User-Agent: Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 "
-              "Chrome/131.0 Mobile Safari/537.36\r\n"
-              "Origin: https://slither.io\r\n"
-              "Referer: https://slither.io/\r\n"
+              NTL_BROWSER_HTTP_HEADERS
               "Accept: */*\r\n"
               "Connection: close\r\n\r\n",
               S.pending_tag_id, pass_enc);
@@ -790,12 +804,8 @@ static void catalog_cb(struct mg_connection *c, int ev, void *ev_data) {
         .name = mg_str(NTL_TAG_HOST), .skip_verification = 1};
     mg_tls_init(c, &tls);
     mg_printf(c,
-              "GET " NTL_TAG_CATALOG_PATH "?v=1 HTTP/1.1\r\n"
-              "Host: " NTL_TAG_HOST "\r\n"
-              "User-Agent: Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 "
-              "Chrome/131.0 Mobile Safari/537.36\r\n"
-              "Origin: https://slither.io\r\n"
-              "Referer: https://slither.io/\r\n"
+              "GET " NTL_TAG_CATALOG_PATH "?v=1&modv=" NTL_MOD_VERSION " HTTP/1.1\r\n"
+              NTL_BROWSER_HTTP_HEADERS
               "Accept: application/json,*/*\r\n"
               "Connection: close\r\n\r\n");
   } else if (ev == MG_EV_HTTP_MSG) {
@@ -847,12 +857,8 @@ static void fixed_catalog_cb(struct mg_connection *c, int ev,
         .name = mg_str(NTL_TAG_HOST), .skip_verification = 1};
     mg_tls_init(c, &tls);
     mg_printf(c,
-              "GET " NTL_TAG_FIXED_CATALOG_PATH "?v=1 HTTP/1.1\r\n"
-              "Host: " NTL_TAG_HOST "\r\n"
-              "User-Agent: Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 "
-              "Chrome/131.0 Mobile Safari/537.36\r\n"
-              "Origin: https://slither.io\r\n"
-              "Referer: https://slither.io/\r\n"
+              "GET " NTL_TAG_FIXED_CATALOG_PATH "?v=1&modv=" NTL_MOD_VERSION " HTTP/1.1\r\n"
+              NTL_BROWSER_HTTP_HEADERS
               "Accept: application/json,*/*\r\n"
               "Connection: close\r\n\r\n");
   } else if (ev == MG_EV_HTTP_MSG) {
@@ -1262,7 +1268,11 @@ void ntl_tags_update(tenv *env) {
   }
 
   const char *ws_hdr =
-      "Origin: https://slither.io\r\nUser-Agent: Mozilla/5.0 (Linux; Android) Chrome/131.0 Mobile\r\n";
+      "Origin: https://slither.io\r\n"
+      "User-Agent: " NTL_BROWSER_UA "\r\n"
+      "Accept-Language: en-US,en;q=0.9\r\n"
+      "Pragma: no-cache\r\n"
+      "Cache-Control: no-cache\r\n";
   if (!S.ws && now >= S.next_connect) {
     S.ws = mg_ws_connect(&S.mgr, NTL_TAG_WS_URL_A, tag_ws_cb, NULL, "%s",
                          ws_hdr);
@@ -1304,6 +1314,11 @@ void ntl_tags_destroy(tenv *env) {
   if (ctx && (S.dynamic_atlas_tex_pending || S.fixed_atlas_tex_pending)) {
     tcontext_wait_idle(ctx);
     tcontext_poll_async_transfer(ctx);
+  }
+  for (int i = 0; i < NTL_SKIN_IMG_COUNT; ++i) {
+    if (SKIN_IMAGES[i].ds) igImplVulkan_RemoveTexture(SKIN_IMAGES[i].ds);
+    if (SKIN_IMAGES[i].tex && ctx) destroy_texture(ctx, SKIN_IMAGES[i].tex);
+    memset(&SKIN_IMAGES[i], 0, sizeof SKIN_IMAGES[i]);
   }
   if (S.atlas_ds) igImplVulkan_RemoveTexture(S.atlas_ds);
   if (S.dynamic_atlas_ds) igImplVulkan_RemoveTexture(S.dynamic_atlas_ds);
@@ -1949,6 +1964,65 @@ static void draw_fallback(ImDrawList *dl, ImVec2 center, int id,
       dl, (ImVec2){center.x - text_size.x * 0.5f,
                    center.y - text_size.y * 0.5f},
       igColorConvertFloat4ToU32((ImVec4){1, 1, 1, alpha}), label, NULL);
+}
+
+static void draw_rotated_quad(ImTextureID tex, float ox, float oy, float ang,
+                              float x0, float y0, float w, float h, float u0,
+                              float v0, float u1, float v1, float alpha) {
+  float ca = cosf(ang), sa = sinf(ang);
+  float lx[4] = {x0, x0 + w, x0 + w, x0};
+  float ly[4] = {y0, y0, y0 + h, y0 + h};
+  ImVec2 q[4];
+  for (int i = 0; i < 4; i++) {
+    q[i].x = ox + lx[i] * ca - ly[i] * sa;
+    q[i].y = oy + lx[i] * sa + ly[i] * ca;
+  }
+  ImTextureRef tr = {NULL, tex};
+  ImDrawList_AddImageQuad(igGetWindowDrawList(), tr, q[0], q[1], q[2], q[3],
+                          (ImVec2){u0, v0}, (ImVec2){u1, v0},
+                          (ImVec2){u1, v1}, (ImVec2){u0, v1},
+                          igColorConvertFloat4ToU32((ImVec4){1, 1, 1, alpha}));
+}
+
+bool ntl_tags_draw_bulb(tenv *env, int tag_id, float ox, float oy, float ang,
+                        float x0, float y0, float w, float h, float alpha) {
+  if (!env || tag_id < 0 || alpha <= 0.0f || w <= 0.0f || h <= 0.0f)
+    return false;
+  const ntl_tag_def *td = main_tag_lookup(tag_id);
+  if (!td || !ensure_atlas_loaded(env)) return false;
+  draw_rotated_quad((ImTextureID)(uintptr_t)S.atlas_ds, ox, oy, ang, x0, y0, w,
+                    h, td->u0, td->v0, td->u1, td->v1, alpha);
+  return true;
+}
+
+bool ntl_tags_draw_skin_image(tenv *env, int which, float ox, float oy,
+                              float ang, float x0, float y0, float w, float h,
+                              float alpha) {
+  if (!env || !env->ctx || !env->usr || !env->usr->r || which < 0 ||
+      which >= NTL_SKIN_IMG_COUNT || alpha <= 0.0f)
+    return false;
+  skin_image *im = &SKIN_IMAGES[which];
+  if (!im->ds) {
+    double now_s = mg_millis() / 1000.0;
+    if (!im->tex && now_s < im->next_try) return false;
+    if (!im->tex)
+      im->tex = create_mipmap_texture(env->ctx, SKIN_IMAGE_PATHS[which]);
+    if (!im->tex) {
+      im->next_try = now_s + 30.0; /* file not shipped: keep the fallback */
+      return false;
+    }
+    im->ds = igImplVulkan_AddTexture(env->usr->r->linear_sampler, im->tex->view,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (!im->ds) {
+      destroy_texture(env->ctx, im->tex);
+      im->tex = NULL;
+      im->next_try = now_s + 30.0;
+      return false;
+    }
+  }
+  draw_rotated_quad((ImTextureID)(uintptr_t)im->ds, ox, oy, ang, x0, y0, w, h,
+                    0.0f, 0.0f, 1.0f, 1.0f, alpha);
+  return true;
 }
 
 void ntl_tags_begin_frame(void) {}

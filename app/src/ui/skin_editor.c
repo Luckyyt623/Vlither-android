@@ -8,6 +8,7 @@
 #include "../game/ntl_tags.h"
 #include "../game/vlither_tags.h"
 #include "skin_wheel.h"
+#include "../game/special_skins.h"
 
 int skin_code_filter(ImGuiInputTextCallbackData* data) {
   return !((data->EventChar >= 'a' && data->EventChar <= 'z') ||
@@ -43,7 +44,7 @@ static void apply_skin_editor_background(tenv *env) {
   r->global.bg_scale = cover;
   r->global.view[0] = r->active_bg_tex->size[0] * cover * 0.5f;
   r->global.view[1] = r->active_bg_tex->size[1] * cover * 0.5f;
-  r->global.bg_blur = usr->usrs.homepage_blur / 100.0f;
+  r->global.bg_blur = usr->usrs.ultra_low_graphics ? 0.0f : (usr->usrs.homepage_blur / 100.0f);
   r->global.bg_opacity = 1.0f;
 }
 
@@ -219,6 +220,8 @@ static void sk_draw_snake(tenv* env, int slot, float cx, float cy, float size,
                                     gdata->SHADOW_UV,
                                     {0, 0, 0, 0.2f * alpha}});
 
+  default_skin_data* dfs = gdata->dfs + (custom ? 0 : (1 + slot));
+  float swell = custom ? 0.0f : dfs->swell;
   int sk_len = custom ? 1 : gdata->default_skins[slot][0];
   if (sk_len < 1) sk_len = 1;
   if (wheel) sk_wheel_draw_body(env, n, px, py, size, alpha);
@@ -228,26 +231,64 @@ static void sk_draw_snake(tenv* env, int slot, float cx, float cy, float size,
                     : gdata->default_skins[slot][1 + (k % sk_len)];
     if (cg_id == -1) continue;
     float we = custom ? 1.0f : gdata->worm_effect[k % WORM_EFFECT_LEN];
+    float seg_sz = (k < 4 && swell > 0.0f) ? size * (1.0f + (4 - k) * swell) : size;
+    float ox = (seg_sz - size) * 0.5f;
     bp_renderer_push(usr->r->bpr,
-                     &(bp_instance){{px[k], py[k], size, (float)M_PI},
+                     &(bp_instance){{px[k] - ox, py[k] - ox, seg_sz, (float)M_PI},
                                     gdata->cg_uvs[cg_id],
                                     {we, we, we, alpha}});
+    if (!custom && dfs->fdhc >= 0 && k < dfs->fdl) {
+      float fdam = 1.0f - k / (float)dfs->fdl;
+      float tsz = seg_sz * (1.0f + 0.05f * fdam);
+      float tox = (tsz - size) * 0.5f;
+      bp_renderer_push(usr->r->bpr,
+                       &(bp_instance){{px[k] - tox, py[k] - tox, tsz, (float)M_PI},
+                                      gdata->cg_uvs[dfs->fdhc],
+                                      {1.0f, 1.0f, 1.0f, alpha * fdam}});
+    }
+    if (!custom && dfs->fdtc >= 0 && k > n - dfs->fdl) {
+      float fdam = 1.0f - (n - k) / (float)dfs->fdl;
+      float tsz = seg_sz * (1.0f + 0.05f * fdam);
+      float tox = (tsz - size) * 0.5f;
+      bp_renderer_push(usr->r->bpr,
+                       &(bp_instance){{px[k] - tox, py[k] - tox, tsz, (float)M_PI},
+                                      gdata->cg_uvs[dfs->fdtc],
+                                      {1.0f, 1.0f, 1.0f, alpha * fdam}});
+    }
   }
 
-  default_skin_data* dfs = gdata->dfs + (custom ? 0 : (1 + slot));
   float ssc = size / 29.0f;
-  float ed = 6 * ssc, esp = 6 * ssc;
-  float iris_r = 6 * ssc, pupil_r = dfs->pr * ssc;
   float hx = px[0] + size * 0.5f, hy = py[0] + size * 0.5f;
-  for (int side = -1; side <= 1; side += 2) {
-    float ox = ed, oy = side * (esp + 0.5f);
-    float ex = hx + ox * ca - oy * sa, ey = hy + ox * sa + oy * ca;
-    sk_dot(env, wheel, ex, ey, iris_r,
-           (vec4s){dfs->ec.r, dfs->ec.g, dfs->ec.b, alpha});
-    float px_ = ed + 0.5f + 2 * ssc, py_ = side * esp;
-    float qx = hx + px_ * ca - py_ * sa, qy = hy + px_ * sa + py_ * ca;
-    sk_dot(env, wheel, qx, qy, pupil_r,
-           (vec4s){dfs->ppc.r, dfs->ppc.g, dfs->ppc.b, alpha});
+  if (!custom) ss_antenna_preview(usr, slot, hx, hy, ang, ssc, 1.0f, alpha, s_phase);
+  float ed = dfs->ed * ssc;
+  if (!custom && dfs->one_eye) {
+    ss_draw_one_eye(usr, hx, hy, ang, ssc, 1.0f, 1.66f, 0.0f, alpha);
+  } else {
+    if (!custom && dfs->slg) {
+      ss_draw_slg_stalks(NULL, usr, hx, hy, ang, ssc, 1.0f, alpha);
+    }
+    if (custom || !dfs->eac) {
+      float esp = dfs->esp * ssc;
+      float iris_r = dfs->er * ssc, pupil_r = dfs->pr * ssc;
+      float eye_a = alpha * dfs->eca;
+      for (int side = -1; side <= 1; side += 2) {
+        float ox = ed, oy = side * (esp + 0.5f);
+        float ex = hx + ox * ca - oy * sa, ey = hy + ox * sa + oy * ca;
+        if (!custom && dfs->eo > 0.0f) {
+          sk_dot(env, wheel, ex, ey, iris_r + dfs->eo * 0.5f,
+                 (vec4s){0.0f, 0.0f, 0.0f, eye_a});
+        }
+        sk_dot(env, wheel, ex, ey, iris_r,
+               (vec4s){dfs->ec.r, dfs->ec.g, dfs->ec.b, eye_a});
+        float px_ = ed + 0.5f + 2 * ssc, py_ = side * esp;
+        float qx = hx + px_ * ca - py_ * sa, qy = hy + px_ * sa + py_ * ca;
+        sk_dot(env, wheel, qx, qy, pupil_r,
+               (vec4s){dfs->ppc.r, dfs->ppc.g, dfs->ppc.b, alpha});
+      }
+    }
+    if (!custom && dfs->jyt) {
+      ss_draw_jyt_face(NULL, usr, hx, hy, ang, ssc, 1.0f, 1.66f, 0.0f, alpha);
+    }
   }
 
   if (usrs->accessory < NUM_ACCESSORIES) {

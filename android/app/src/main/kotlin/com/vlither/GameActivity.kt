@@ -483,16 +483,37 @@ class GameActivity : NativeActivity() {
         }
 
         @JvmStatic
+        fun openScreenshots(activity: Activity): Boolean {
+            return try {
+                activity.runOnUiThread {
+                    activity.startActivity(Intent(activity, ScreenshotsActivity::class.java))
+                }
+                true
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not open Screenshots", e)
+                false
+            }
+        }
+
+        @JvmStatic
         fun onAudioEvent(activity: Activity, event: Int, arg: Int) {
             GameAudio.event(activity.applicationContext, event, arg)
         }
 
         @JvmStatic
-        fun onConfirmedKill(activity: Activity) {
-            val game = activity as? GameActivity ?: return
-            game.runOnUiThread {
-                GameplayCaptureController.onConfirmedKill(game)
-            }
+        fun onConfirmedKill(activity: Activity): Int {
+            val game = activity as? GameActivity ?: return 0
+            return GameplayCaptureController.onConfirmedKill(game)
+        }
+
+        /** Same switch as "Take screenshot on kill" on the Screenshots page. */
+        @JvmStatic
+        fun isKillScreenshotEnabled(activity: Activity): Boolean =
+            ScreenshotSettings.enabled(activity)
+
+        @JvmStatic
+        fun setKillScreenshotEnabled(activity: Activity, enabled: Boolean) {
+            ScreenshotSettings.setEnabled(activity, enabled)
         }
 
         private fun eventRequestCode(eventId: String): Int =
@@ -1249,6 +1270,7 @@ class GameActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applySavedOrientation(this)
         super.onCreate(savedInstanceState)
+        ScreenshotStore.purgeExpired(applicationContext)
         @Suppress("DEPRECATION")
         window.setFlags(
             WindowManager.LayoutParams.FLAG_FULLSCREEN or

@@ -407,8 +407,8 @@ renderer* renderer_create(tenv* env) {
       r->global_set);
   free(layouts);
 
-  r->global.viewport[0] = r->size[0];
-  r->global.viewport[1] = r->size[1];
+  r->global.viewport[0] = ctx->size[0];
+  r->global.viewport[1] = ctx->size[1];
   r->global.bg_size[0] = r->active_bg_tex->size[0];
   r->global.bg_size[1] = r->active_bg_tex->size[1];
   r->global.bg_color[0] = 1;
@@ -779,8 +779,8 @@ void renderer_set_background_variant(renderer* r, tcontext* ctx, int variant) {
 void renderer_render(renderer* r, tcontext* ctx, vec4 clear_color) {
   tcontext_frame* fr = ctx->frames + ctx->current_frame;
 
-  r->global.viewport[0] = r->size[0];
-  r->global.viewport[1] = r->size[1];
+  r->global.viewport[0] = ctx->size[0];
+  r->global.viewport[1] = ctx->size[1];
   memcpy(r->global_buffer[ctx->current_frame].data, &r->global,
          sizeof(r->global));
 
@@ -842,8 +842,8 @@ void renderer_render_cursor(renderer* r, tcontext* ctx) {
   vkCmdBindVertexBuffers(fr->cmd, 0, 1, &r->quad_buffer->handle,
                          (VkDeviceSize[]){0});
 
-  vkCmdSetViewport(fr->cmd, 0, 1, &(VkViewport){0, 0, r->size[0], r->size[1]});
-  vkCmdSetScissor(fr->cmd, 0, 1, &(VkRect2D){{0, 0}, {r->size[0], r->size[1]}});
+  vkCmdSetViewport(fr->cmd, 0, 1, &(VkViewport){0, 0, ctx->size[0], ctx->size[1]});
+  vkCmdSetScissor(fr->cmd, 0, 1, &(VkRect2D){{0, 0}, {ctx->size[0], ctx->size[1]}});
   vkCmdBindDescriptorSets(fr->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                           r->pipeline_layout, 0, 1,
                           &r->global_set[ctx->current_frame], 0, NULL);

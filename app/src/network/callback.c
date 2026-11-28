@@ -8,6 +8,7 @@
 #include "callback.h"
 
 #include "server.h"
+#include "net_log.h"
 #include "../game/food.h"
 #include "../game/snake.h"
 #include "../game/ntl_tags.h"
@@ -16,9 +17,14 @@
 #include "../game/snakey_rain.h"
 #include "../user.h"
 #include "../ui/skin_wheel.h"
+#include "../game/battledome.h"
 #ifdef ANDROID
 #include "../android_jni.h"
 #endif
+
+/* Kills received within this many ms after joining are ignored
+   (some servers send ~5 fake kills on join). */
+#define KILL_JOIN_IGNORE_MS 5000ULL
 
 void snl(game_data* gdata, snake* o) {
   float orl = o->tl;
@@ -158,6 +164,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
   game_data* gdata = &usr->gdata;
   struct mg_connection* c = gdata->connection;
 
+  net_log_packet("RX", a, a_len);
   char cmd = (char)a[0];
 
   int alen = a_len;
@@ -168,6 +175,8 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
   if (cmd == '6') {
     uint8_t secret[27] = {0};
     decode_secret(a, a_len, secret);
+    net_log_join("RX '6' challenge len=%d -> sending decoded secret (27B)", a_len);
+    net_log_packet("TX", secret, 27);
     mg_ws_send(c, secret, 27, WEBSOCKET_OP_BINARY);
 
     if (server_bd_id_should_send(usrs->server_address)) {
@@ -175,6 +184,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       uint8_t bd_msg[1 + 16];
       bd_msg[0] = BD_ID_OPCODE;
       memcpy(bd_msg + 1, usrs->bd_client_id, 16);
+      net_log_packet("TX", bd_msg, (int)sizeof bd_msg);
       mg_ws_send(c, bd_msg, sizeof bd_msg, WEBSOCKET_OP_BINARY);
     }
 
@@ -182,8 +192,12 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     uint8_t* ba = NULL;
     uint8_t* skin_compressed = NULL;
     int skin_compressed_len = 0;
+    /* Official servers get exactly what the web client sends:
+       [115,30,ver,cpw(20),skin,nick_len,nick,0,255,custom skin bytes].
+       The marker/tag extension is only for custom and Battledome servers. */
+    bool official = !bd_is_battledome_server(env, usrs->server_address);
     int selected_tag = usrs->ntl_tag_id;
-    bool packet_tag = ntl_tags_is_packet_tag(selected_tag);
+    bool packet_tag = !official && ntl_tags_is_packet_tag(selected_tag);
     bool custom_for_server =
         usrs->custom_skin && (usrs->skin_code[0] || !sk_wheel_active());
     bool send_skin_payload = custom_for_server || packet_tag;
@@ -216,10 +230,11 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     }
     ba[m] = 0;
     m++;
-    ba[m] = usrs->accessory;
+    ba[m] = official ? 255 : usrs->accessory;
     m++;
 
     if (send_skin_payload) {
+     if (!official) {
       uint8_t marker0 = 255;
       uint8_t marker1 = 255;
       uint8_t marker6 = (uint8_t)(rand() % 256);
@@ -242,15 +257,20 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       ba[m++] = 0;
       ba[m++] = marker6;
       ba[m++] = rand() % 256;
+     }
 
       for (int i = 0; i < skin_compressed_len; i++) ba[m++] = skin_compressed[i];
       tdarray_destroy(skin_compressed);
     }
 
+    net_log_join("TX spawn packet len=%d nick='%s' official=%d tag=%d custom_skin=%d",
+                 m, usrs->nickname, (int)official, selected_tag, (int)custom_for_server);
+    net_log_packet("TX", ba, m);
     mg_ws_send(c, ba, m, WEBSOCKET_OP_BINARY);
     snakey_rain_on_spawn(env, ba, (size_t)m);
     free(ba);
   } else if (cmd == 'a') {
+    net_log_join("RX 'a' world init len=%d", a_len);
     gdata->data.grd = a[m] << 16 | a[m + 1] << 8 | a[m + 2];
     m += 3;
     int nmscps = a[m] << 8 | a[m + 1];
@@ -445,6 +465,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
 
         gdata->data.snake_id = id;
         gdata->data.dead = false;
+        gdata->data.join_ms = (unsigned long long)mg_millis();
 #ifdef ANDROID
         if (!gdata->preview_active)
           android_jni_audio_event(AJNI_AUDIO_GAME_START, 0);
@@ -465,7 +486,7 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
 
         DLOG("conn: CONNECTED!");
         gdata->conn = CONNECTED;
-        if (gdata->data.protocol_version != PROTOCOL_VERSION) {
+        if (gdata->data.protocol_version < 5) {
           printf("Protocol version %d is not supported.\n", gdata->data.protocol_version);
           DLOG("conn: server protocol %d != client %d, closing",
                gdata->data.protocol_version, PROTOCOL_VERSION);
@@ -1402,17 +1423,26 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       m += nl;
     }
   } else if (cmd == 'k') {
-    gdata->data.kills++;
-    if (!gdata->preview_active) {
-      lifetime_stats_add_kill();
-      lifetime_stats_note_match_kills(gdata->data.kills);
-    }
+    /* Some servers send a burst of fake kills right after you join.
+       Ignore every kill in the first KILL_JOIN_IGNORE_MS after joining:
+       no kill count, no stats, no kill sound and no screenshot. */
+    const unsigned long long kill_now = (unsigned long long)mg_millis();
+    const bool join_burst =
+        gdata->data.join_ms != 0 &&
+        kill_now - gdata->data.join_ms < KILL_JOIN_IGNORE_MS;
+    if (!join_burst) {
+      gdata->data.kills++;
+      if (!gdata->preview_active) {
+        lifetime_stats_add_kill();
+        lifetime_stats_note_match_kills(gdata->data.kills);
+      }
 #ifdef ANDROID
-    if (!gdata->preview_active && gdata->curr_screen == PLAYING)
-      android_jni_capture_confirmed_kill();
-    if (!gdata->preview_active && gdata->curr_screen == PLAYING)
-      android_jni_audio_event(AJNI_AUDIO_KILL, 0);
+      if (!gdata->preview_active && gdata->curr_screen == PLAYING)
+        android_jni_capture_confirmed_kill();
+      if (!gdata->preview_active && gdata->curr_screen == PLAYING)
+        android_jni_audio_event(AJNI_AUDIO_KILL, 0);
 #endif
+    }
   } else if (cmd == 'v') {
 #ifdef ANDROID
     if (!gdata->preview_active) android_jni_audio_event(AJNI_AUDIO_DIE, 0);
@@ -1447,16 +1477,18 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
   tcontext* ctx = env->ctx;
   game_data* gdata = &usr->gdata;
 
-  if (gdata->connection != NULL && c != gdata->connection) {
+  if (c != gdata->connection) {
     if (ev == MG_EV_ERROR || ev == MG_EV_CLOSE) c->is_closing = true;
     return;
   }
 
   if (ev == MG_EV_OPEN) {
     DLOG("conn: TCP connected");
+    net_log_join("MG_EV_OPEN addr=%s", env->usr->usrs.server_address);
     printf("Connection opened\n");
   } else if (ev == MG_EV_CONNECT) {
     DLOG("conn: TCP connect done (tls=%d)", (int)gdata->conn_tls);
+    net_log_join("MG_EV_CONNECT tls=%d", (int)gdata->conn_tls);
     if (c->is_tls && gdata->conn_tls) {
       struct mg_tls_opts tls = {.skip_verification = 1};
       mg_tls_init(c, &tls);
@@ -1472,8 +1504,15 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
       gdata->tls_pref_addr[0] = 0;
     }
 
-    mg_ws_send(c, (uint8_t[]){1}, 1, WEBSOCKET_OP_BINARY);
-    mg_ws_send(c, (uint8_t[]){'c', 0}, 2, WEBSOCKET_OP_BINARY);
+    net_log_join("MG_EV_WS_OPEN addr=%s tls=%d", env->usr->usrs.server_address, (int)gdata->conn_tls);
+    {
+      uint8_t p1[1] = {1};
+      uint8_t p2[2] = {'c', 0};
+      net_log_packet("TX", p1, 1);
+      mg_ws_send(c, p1, 1, WEBSOCKET_OP_BINARY);
+      net_log_packet("TX", p2, 2);
+      mg_ws_send(c, p2, 2, WEBSOCKET_OP_BINARY);
+    }
   } else if (ev == MG_EV_WS_MSG) {
     struct mg_ws_message* msg = (struct mg_ws_message*)ev_data;
     gdata->network_rx_bytes += msg->data.len;
@@ -1504,11 +1543,14 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
     }
   } else if (ev == MG_EV_ERROR) {
     DLOG("conn error: %s", (char*)ev_data);
+    net_log_join("MG_EV_ERROR: %s", ev_data ? (char*)ev_data : "unknown");
     printf("Connection error: %s, closing connection...\n", (char*)ev_data);
     c->is_closing = true;
   } else if (ev == MG_EV_CLOSE) {
     DLOG("conn closed (ws_opened=%d, connected=%d)", (int)gdata->ws_opened,
          (int)(gdata->conn == CONNECTED));
+    net_log_join("MG_EV_CLOSE ws_opened=%d connected=%d",
+                 (int)gdata->ws_opened, (int)(gdata->conn == CONNECTED));
     printf("Connection closed\n");
     if (gdata->connection == c) gdata->connection = NULL;
     gdata->closed = true;

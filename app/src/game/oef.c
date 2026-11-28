@@ -120,6 +120,37 @@ void oef(tenv* env) {
                                    0.25f * gdata->data.vfr)
                         : gdata->data.ms_zoom;
 
+  /* Look ahead: camera leads the snake along the screen's long axis. */
+  {
+    int la_n = tdarray_length(gdata->data.snakes);
+    if (user_look_ahead(usrs) && !gdata->data.dead &&
+        gdata->data.follow_view && la_n > 0) {
+      snake* la_me = gdata->data.snakes + (la_n - 1);
+      bool la_wide = ctx->size[0] >= ctx->size[1];
+      float c = la_wide ? cosf(la_me->eang) : sinf(la_me->eang);
+      c = c < 0 ? -(c * c) : c * c;
+      if (gdata->data.wmd) {
+        gdata->data.lav_d += gdata->data.vfr * 0.5f;
+        if (gdata->data.lav_d > 125.0f) gdata->data.lav_d = 125.0f;
+      } else if (gdata->data.lav_d != 75.0f) {
+        gdata->data.lav_d -= gdata->data.vfr * 0.25f;
+        if (gdata->data.lav_d < 75.0f) gdata->data.lav_d = 75.0f;
+      }
+      float d = c * gdata->data.lav_d - gdata->data.view_lav;
+      if (d < -160.0f) d = -160.0f;
+      else if (d > 160.0f) d = 160.0f;
+      float rate = gdata->data.wmd ? 0.1f : 0.05f;
+      gdata->data.view_lav += d * (1.0f - powf(1.0f - rate, (float)gdata->data.vfrb));
+      gdata->data.look_ahead_sx = la_wide ? gdata->data.view_lav : 0.0f;
+      gdata->data.look_ahead_sy = la_wide ? 0.0f : gdata->data.view_lav;
+    } else {
+      gdata->data.lav_d = 75.0f;
+      gdata->data.view_lav = 0.0f;
+      gdata->data.look_ahead_sx = 0.0f;
+      gdata->data.look_ahead_sy = 0.0f;
+    }
+  }
+
   if (gdata->data.vfrb > 0) {
     if (gdata->data.flx_tg > 0) {
       int ki = gdata->data.vfrb;
@@ -159,8 +190,8 @@ void oef(tenv* env) {
       }
     }
     if (!o->dead) {
-      float rate_up = 0.05f;
-      float rate_down = rate_up * 2;
+      float rate_up = 0.08f;
+      float rate_down = 0.22f;
 
       float diff = o->sp - o->tsp;
 
@@ -303,8 +334,10 @@ void oef(tenv* env) {
         }
       }
     }
-    float wx = cosf(o->eang) * 2.3f;
-    float wy = sinf(o->eang) * 2.3f;
+    int dfs_idx = (1 - o->cusk) * (1 + (o->cv % NUM_DEFAULT_SKINS));
+    float pma = gdata->dfs[dfs_idx].pma;
+    float wx = cosf(o->eang) * pma;
+    float wy = sinf(o->eang) * pma;
     if (o->rex < wx) {
       o->rex += gdata->data.vfr / 6.0f;
       if (o->rex >= wx) o->rex = wx;

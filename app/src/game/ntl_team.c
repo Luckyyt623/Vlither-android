@@ -2497,6 +2497,37 @@ void ntl_team_panel(tenv *env) {
       igEndTabItem();
     }
 
+    if (igBeginTabItem("Teammates", NULL, ImGuiTabItemFlags_None)) {
+      int on_server = 0;
+      for (int i = 0; i < S.count; ++i)
+        if (same_server(S.members[i].srv, us->server_address)) ++on_server;
+      igSeparatorText("Teammates on your server");
+      igText("%d teammate%s here", on_server, on_server == 1 ? "" : "s");
+      igBeginChild_Str("##ntl_teammate_names", (ImVec2){0, 0},
+                       ImGuiChildFlags_None,
+                       ImGuiWindowFlags_AlwaysVerticalScrollbar);
+      igPushFont(u->imgui_data.mono_font_bold[FONT_SIZE_REGULAR],
+                 u->imgui_data.mono_font_bold[FONT_SIZE_REGULAR]->LegacySize *
+                     us->friends_panel_zoom);
+      if (on_server == 0) {
+        igTextDisabled("No teammates on your server right now.");
+      } else {
+        for (int i = 0; i < S.count; ++i) {
+          ntl_member *m = &S.members[i];
+          if (!same_server(m->srv, us->server_address)) continue;
+          const char *clean = ntl_clean_name(m->nick);
+          igTextColored(ntl_unique_color(clean, 0x4e544c31u), "● %s", clean);
+          if (m->score > 0) {
+            igSameLine(0, 8);
+            igTextDisabled("Score %d", m->score);
+          }
+        }
+      }
+      igPopFont();
+      igEndChild();
+      igEndTabItem();
+    }
+
     if (igBeginTabItem("Players & minimap", NULL, ImGuiTabItemFlags_None)) {
       igSeparatorText("Minimap player dots");
       igCheckbox("Show teammates on minimap", &us->ntl_show_teammates);

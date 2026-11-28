@@ -2,12 +2,14 @@
 
 #include "../user.h"
 #include "../game/ntl_team.h"
+#include "../game/battledome.h"
 #include "../game/oef.h"
 #include "../game/vlither_tags.h"
 #ifdef ANDROID
 #include "../android_path.h"
 #endif
 #include "callback.h"
+#include "net_log.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
@@ -83,11 +85,14 @@ static void server_connect_ex(tenv* env, bool want_tls, int attempt) {
                              sizeof authority);
   snprintf(url, sizeof url, "%s://%s/slither", tls ? "wss" : "ws", authority);
   DLOG("conn: connecting %s (try %d)", url, attempt);
+  net_log_join("connecting url=%s addr=%s try=%d tls=%d local=%d",
+               url, usrs->server_address, attempt, (int)tls, (int)is_local);
 
   gdata->connection =
     mg_ws_connect(&gdata->network_manager, url, server_callback, env,
                   "Origin: https://slither.com\r\n");
   if (!gdata->connection) {
+    net_log_join("mg_ws_connect FAILED url=%s", url);
     gdata->closed = true;
     return;
   }
@@ -186,6 +191,12 @@ static const char* BD_ID_SERVER_IPS[BD_ID_SERVER_COUNT] = {
   "216.128.169.33:443",
 };
 
+int server_bd_id_builtin_count(void) { return BD_ID_SERVER_COUNT; }
+const char* server_bd_id_builtin_get(int index) {
+  return (index >= 0 && index < BD_ID_SERVER_COUNT) ? BD_ID_SERVER_IPS[index]
+                                                    : "";
+}
+
 bool server_is_bd_id_target(const char* server_address) {
   if (!server_address) return false;
   for (int i = 0; i < BD_ID_SERVER_COUNT; i++) {
@@ -209,7 +220,8 @@ bool server_is_custom_server(tenv* env, const char* address) {
 static bool g_bd_id_force = false;
 
 bool server_bd_id_should_send(const char* server_address) {
-  return g_bd_id_force || server_is_bd_id_target(server_address);
+  return g_bd_id_force || server_is_bd_id_target(server_address) ||
+         bd_user_server_match(server_address);
 }
 
 bool server_bd_id_handle_command(tenv* env, const char* input) {
@@ -224,6 +236,8 @@ bool server_bd_id_handle_command(tenv* env, const char* input) {
     ntl_team_system_message(msg);
     for (int i = 0; i < BD_ID_SERVER_COUNT; i++)
       ntl_team_system_message(BD_ID_SERVER_IPS[i]);
+    for (int i = 0; i < bd_user_server_count(); i++)
+      ntl_team_system_message(bd_user_server_get(i));
     return true;
   }
 

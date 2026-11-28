@@ -87,8 +87,8 @@ void input(tenv* env) {
         gdata->touch_ctrl.tp_tracking = false;
         gdata->touch_ctrl.tp_visible = false;
 
-        float cx = (float)ctx->size[0] * 0.5f;
-        float cy = (float)ctx->size[1] * 0.5f;
+        float cx = (float)ctx->size[0] * 0.5f - gdata->data.look_ahead_sx;
+        float cy = (float)ctx->size[1] * 0.5f - gdata->data.look_ahead_sy;
         xm = (int)(env->wnd->hw_mouse_x - cx);
         ym = (int)(env->wnd->hw_mouse_y - cy);
       } else {
@@ -99,8 +99,8 @@ void input(tenv* env) {
 
         float sw = (float)ctx->size[0];
         float sh = (float)ctx->size[1];
-        float cx = sw * 0.5f;
-        float cy = sh * 0.5f;
+        float cx = sw * 0.5f - gdata->data.look_ahead_sx;
+        float cy = sh * 0.5f - gdata->data.look_ahead_sy;
 
         bool touch_down = env->wnd->touch.down;
 
@@ -198,8 +198,8 @@ void input(tenv* env) {
         }
       }
 #else
-      xm = (int)env->ms->pos[0] - ctx->size[0] / 2;
-      ym = (int)env->ms->pos[1] - ctx->size[1] / 2;
+      xm = (int)(env->ms->pos[0] - (ctx->size[0] * 0.5f - gdata->data.look_ahead_sx));
+      ym = (int)(env->ms->pos[1] - (ctx->size[1] * 0.5f - gdata->data.look_ahead_sy));
 #endif
     }
 #ifdef ANDROID
@@ -272,11 +272,8 @@ void input(tenv* env) {
 
   ImGuiIO *input_io = igGetIO_Nil();
   bool typing = input_io && input_io->WantTextInput;
-  int active_render_mode = usrs->hotkeys[HOTKEY_ASSIST].active ? 1 : 0;
-  g_ntl_skin_peek_active = usrs->mode_skinless_peek[active_render_mode] &&
-      !typing &&
-      ((physical_keys_enabled && twindow_key_down(env->wnd, GLFW_KEY_W)) ||
-       (GLFW_KEY_W < 512 && gdata->data.fake_key_down[GLFW_KEY_W]));
+  /* Skinless is always on while selected: holding W no longer reveals skins. */
+  g_ntl_skin_peek_active = false;
   int shader_key = usrs->shader_cycle_key;
   bool shader_pressed = !typing &&
       ((physical_keys_enabled &&

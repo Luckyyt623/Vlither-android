@@ -10,6 +10,7 @@ void snakey_rain_init(tenv *env);
 void snakey_rain_destroy(tenv *env);
 void snakey_rain_update(tenv *env);
 void snakey_rain_draw(tenv *env);
+void snakey_rain_panel(tenv *env);
 void snakey_rain_on_spawn(tenv *env, const uint8_t *packet,
                           size_t packet_len);
 

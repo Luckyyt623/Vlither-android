@@ -28,6 +28,8 @@ extern const char* CUSTOM_SERVER_NAMES[CUSTOM_SERVER_COUNT];
 #define BD_ID_OPCODE 67
 
 bool server_is_bd_id_target(const char* server_address);
+int server_bd_id_builtin_count(void);
+const char* server_bd_id_builtin_get(int index);
 bool server_is_custom_server(tenv* env, const char* address);
 
 bool server_bd_id_should_send(const char* server_address);

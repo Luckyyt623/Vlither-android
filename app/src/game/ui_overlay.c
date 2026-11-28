@@ -7,17 +7,62 @@
 #endif
 #endif
 #include "ui_overlay.h"
+#include "battledome.h"
+#if 0 /* leaderboard font styles disabled */
+#include "lb_font_styles.h"
+#endif
 
 #include "../arrow_styles.h"
 
 #include <math.h>
+#include <stdio.h>
 #include "../user.h"
 #include "user_settings.h"
 #include "sbot.h"
 #include "lifetime_stats.h"
 #include "ntl_team.h"
 #ifdef ANDROID
+#include "../android_jni.h"
+#endif
+#ifdef ANDROID
 #include "../android_glfw_shim.h"
+#endif
+
+
+/* Leaderboard font styles: DISABLED (commented out with #if 0). Change to #if 1 to bring it back. */
+#if 0
+/* Converts ASCII letters/digits of `in` to the chosen Unicode text style (UTF-8). */
+static void lb_style_text(const char* in, char* out, size_t cap, int style) {
+  if (style <= 0 || style >= LB_FONT_STYLE_COUNT) {
+    snprintf(out, cap, "%s", in);
+    return;
+  }
+  size_t o = 0;
+  for (const unsigned char* p = (const unsigned char*)in; *p && o + 5 < cap;
+       ++p) {
+    int idx = -1;
+    if (*p >= 'A' && *p <= 'Z') idx = *p - 'A';
+    else if (*p >= 'a' && *p <= 'z') idx = 26 + (*p - 'a');
+    else if (*p >= '0' && *p <= '9') idx = 52 + (*p - '0');
+    uint32_t cp = idx >= 0 ? LB_FONT_STYLE_MAP[style][idx] : 0;
+    if (!cp) {
+      out[o++] = (char)*p;
+    } else if (cp < 0x800) {
+      out[o++] = (char)(0xC0 | (cp >> 6));
+      out[o++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+      out[o++] = (char)(0xE0 | (cp >> 12));
+      out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+      out[o++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+      out[o++] = (char)(0xF0 | (cp >> 18));
+      out[o++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+      out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+      out[o++] = (char)(0x80 | (cp & 0x3F));
+    }
+  }
+  out[o] = 0;
+}
 #endif
 
 float g_leaderboard_left_x = 0.0f;
@@ -151,8 +196,8 @@ void ui_overlay(tenv* env) {
         }
 
         if (laser_tx == 0.0f && laser_ty == 0.0f) {
-          laser_tx = mww2;
-          laser_ty = mhh2;
+          laser_tx = mww2 - gdata->data.look_ahead_sx;
+          laser_ty = mhh2 - gdata->data.look_ahead_sy;
         }
         bool joystick_laser = !usrs->ctrl_mode_trackpad &&
                               !(usrs->external_input_mode == 1 &&
@@ -204,7 +249,19 @@ void ui_overlay(tenv* env) {
   }
 
   usr->r->global.minimap_opacity = 0;
-  if (usrs->hotkeys[HOTKEY_HUD].active && !usrs->ntl_stealth_mode) {
+  bool hud_on = usrs->hotkeys[HOTKEY_HUD].active;
+  /* During a kill screenshot the on-screen buttons (joystick, boost, zoom bar,
+     key buttons) are hidden too; only the arrow stays visible. */
+  bool cap_hide_controls = false;
+#ifdef ANDROID
+  {
+    int hud_override = android_jni_capture_hud_override();
+    if (hud_override == 1) hud_on = false;
+    else if (hud_override == 2) hud_on = true;
+    cap_hide_controls = hud_override != 0;
+  }
+#endif
+  if (hud_on && !usrs->ntl_stealth_mode) {
     ImGuiStyle* style = igGetStyle();
     float frame_height = igGetFrameHeight();
 
@@ -300,6 +357,9 @@ void ui_overlay(tenv* env) {
       memset(tmp, (int)'a', MAX_NICKNAME_LEN);
       igCalcTextSize(&nksize, tmp, NULL, false, -1);
       nksize.x *= 1.25f;
+#if 0 /* leaderboard font styles disabled */
+      nksize.x *= (LB_FONT_STYLE(usrs) && LB_FONT_ON_NAMES(usrs)) ? 1.7f : 1.25f;
+#endif
 
       ImVec2 scsize;
       igCalcTextSize(&scsize, "999999", NULL, false, -1);
@@ -314,6 +374,13 @@ void ui_overlay(tenv* env) {
       const char* lb_title = usrs->leaderboard_title[0]
                                  ? usrs->leaderboard_title
                                  : "Vlither Leaderboard";
+#if 0 /* leaderboard font styles disabled */
+      char lb_title_buf[200];
+      lb_style_text(usrs->leaderboard_title[0] ? usrs->leaderboard_title
+                                               : "Vlither Leaderboard",
+                    lb_title_buf, sizeof lb_title_buf, LB_FONT_STYLE(usrs));
+      lb_title = lb_title_buf;
+#endif
       ImVec2 lb_title_size;
       igCalcTextSize(&lb_title_size, lb_title, NULL, false, -1.0f);
       igSetCursorPosX(table_x + (tb_width - lb_title_size.x) * 0.5f);
@@ -370,7 +437,16 @@ void ui_overlay(tenv* env) {
           igTableSetColumnIndex(0);
           igTextColored((ImVec4){1, 1, 1, itcolor.w}, "%2d.", row + 1);
           igTableSetColumnIndex(1);
-          igTextColored(itcolor, "%s", gdata->data.lb.entries[row].nickname);
+          const char* lb_name = gdata->data.lb.entries[row].nickname;
+#if 0 /* leaderboard font styles disabled */
+          char lb_name_buf[200];
+          if (LB_FONT_STYLE(usrs) && LB_FONT_ON_NAMES(usrs)) {
+            lb_style_text(lb_name, lb_name_buf, sizeof lb_name_buf,
+                          LB_FONT_STYLE(usrs));
+            lb_name = lb_name_buf;
+          }
+#endif
+          igTextColored(itcolor, "%s", lb_name);
           igTableSetColumnIndex(2);
           igTextColored(itcolor, "%d", gdata->data.lb.entries[row].score);
 
@@ -600,12 +676,12 @@ void ui_overlay(tenv* env) {
     if (!usrs->ctrl_mode_trackpad) {
       bool  joy_on = gdata->touch_ctrl.joy_tracking;
 
-      float jo = usrs->joy_opacity;
+      float jo = cap_hide_controls ? 0.0f : usrs->joy_opacity;
       ImDrawList_AddCircleFilled(dl, (ImVec2){jcx, jcy + jr * 0.06f}, jr * 0.77f,
                                IM_COL32(0, 0, 0, (int)(64 * jo)), 64);
       ImDrawList_AddCircleFilled(dl, (ImVec2){jcx, jcy}, jr * 0.77f,
                                IM_COL32(128, 128, 128, (int)(89 * jo)), 64);
-      if (usrs->hotkeys[HOTKEY_ASSIST].active) {
+      if (usrs->hotkeys[HOTKEY_ASSIST].active && !cap_hide_controls) {
         float la = usrs->laser_color[3] < 0.6f ? 0.6f : usrs->laser_color[3];
         ImDrawList_AddCircle(
             dl, (ImVec2){jcx, jcy}, jr * 0.77f,
@@ -701,7 +777,7 @@ void ui_overlay(tenv* env) {
       }
     }
 
-    if (!mouse_controls_active && !is_portrait) {
+    if (!mouse_controls_active && !is_portrait && !cap_hide_controls) {
       static float s_boost_a = 0.78f;
       float vfr3 = gdata->data.vfr > 0.0f ? gdata->data.vfr : 1.0f;
       if (boost_on) { s_boost_a += vfr3 * 0.035f; if (s_boost_a > 1.00f) s_boost_a = 1.00f; }
@@ -756,7 +832,7 @@ void ui_overlay(tenv* env) {
       ImDrawList* zdl = (gdata->preview_active || preview_controls)
                               ? igGetBackgroundDrawList(igGetMainViewport())
                               : igGetForegroundDrawList_ViewportPtr(igGetMainViewport());
-      float zopa = usrs->zslider_opacity;
+      float zopa = cap_hide_controls ? 0.0f : usrs->zslider_opacity;
       ImU32 track_col = IM_COL32(255, 255, 255, (int)(50  * zopa));
       ImU32 track_brd = IM_COL32(255, 255, 255, (int)(90  * zopa));
       ImU32 thumb_col = IM_COL32(255, 255, 255, (int)(180 * zopa));

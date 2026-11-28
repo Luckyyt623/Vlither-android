@@ -4,6 +4,7 @@
 #include "../game/game_data.h"
 #ifdef ANDROID
 #include "../android_glfw_shim.h"
+#include "../android_jni.h"
 #endif
 
 #include <math.h>
@@ -411,6 +412,10 @@ static void draw_button(ImDrawList *dl, custom_key_btn *b, float sw, float sh,
   }
   *p0 = (ImVec2){cx - hw, cy - hh};
   *p1 = (ImVec2){cx + hw, cy + hh};
+#ifdef ANDROID
+  /* Kill screenshot in progress: keep the hit boxes but do not draw the button. */
+  if (!editor && android_jni_capture_hud_override() != 0) return;
+#endif
   int alpha = (int)(b->opacity * 255.0f);
   if (alpha < 20) alpha = 20;
   ImU32 bg;

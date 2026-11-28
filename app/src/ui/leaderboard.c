@@ -655,6 +655,10 @@ static void lb_play(int i) {
   snprintf(usr->usrs.server_address, sizeof usr->usrs.server_address, "%s",
            s_srv[i].address);
   save_user_settings(&usr->usrs);
+  usr->gdata.preview_active = false;
+  usr->gdata.restart_req = false;
+  usr->gdata.suppress_reconnect = false;
+  game_data_reset(s_env);
   usr->gdata.conn = CONNECTING;
   usr->gdata.curr_screen = PLAYING;
   glfwSetTime(0);

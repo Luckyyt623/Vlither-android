@@ -11,6 +11,7 @@ void android_jni_notify_game_ready(void);
 void android_jni_open_url(const char* url);
 void android_jni_open_webview(const char* url);
 void android_jni_open_audio_settings(void);
+void android_jni_open_screenshots(void);
 int  android_jni_get_screen_orientation_mode(void);
 bool android_jni_set_screen_orientation_mode(int mode);
 
@@ -63,6 +64,11 @@ void android_jni_capture_sync(bool recording_enabled,
                               bool screenshots_enabled,
                               bool session_active);
 void android_jni_capture_confirmed_kill(void);
+/* Kill screenshot on/off (same switch as the Screenshots page). */
+bool android_jni_get_kill_screenshot(void);
+void android_jni_set_kill_screenshot(bool enabled);
+/* 0 = no override, 1 = force HUD hidden, 2 = force HUD shown (kill screenshot window) */
+int  android_jni_capture_hud_override(void);
 
 enum {
     AJNI_AUDIO_EAT = 0,

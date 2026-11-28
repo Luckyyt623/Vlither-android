@@ -1,3 +1,4 @@
+#include "../game/battledome.h"
 #include "title_screen.h"
 #ifdef ANDROID
 #include "../android_glfw_shim.h"
@@ -107,7 +108,7 @@ static void apply_homepage_background(tenv* env) {
   r->global.bg_scale = cover_scale;
   r->global.view[0] = r->active_bg_tex->size[0] * cover_scale * 0.5f;
   r->global.view[1] = r->active_bg_tex->size[1] * cover_scale * 0.5f;
-  r->global.bg_blur = usr->usrs.homepage_blur / 100.0f;
+  r->global.bg_blur = usr->usrs.ultra_low_graphics ? 0.0f : (usr->usrs.homepage_blur / 100.0f);
   r->global.bg_color[0] = brightness;
   r->global.bg_color[1] = brightness;
   r->global.bg_color[2] = brightness;
@@ -237,8 +238,9 @@ static void draw_snakey_rain_homepage(tenv *env, float frame_height) {
            us->snakey_rain_enabled ? "ON" : "OFF");
   igSetCursorPos(hp_toggle_cursor(1, button_w));
   if (igButton(label, (ImVec2){button_w, 64.0f * g_hp_u}))
-    igOpenPopup_Str("Snakey Rain Settings", 0);
+    env->usr->gdata.curr_screen = SNAKEY_RAIN_PANEL;
   hp_knob(us->snakey_rain_enabled);
+  return;
 
   float popup_w = homepage_min(homepage_px(390.0f),
                                env->ctx->size[0] - homepage_px(24.0f));
@@ -403,6 +405,10 @@ static void join_server_address(tenv *env, const char *server_ip) {
   strncpy(usr->usrs.server_address, server_ip, MAX_SERVER_IP_LEN);
   usr->usrs.server_address[MAX_SERVER_IP_LEN] = 0;
   save_user_settings(&usr->usrs);
+  usr->gdata.preview_active = false;
+  usr->gdata.restart_req = false;
+  usr->gdata.suppress_reconnect = false;
+  game_data_reset(env);
   usr->gdata.conn = CONNECTING;
   usr->gdata.curr_screen = PLAYING;
   glfwSetTime(0);
@@ -988,6 +994,122 @@ static void draw_support_popup(tenv *env) {
   igPopFont();
   igEndPopup();
 }
+
+static double g_bd_uid_copied_at = -10.0;
+
+static void draw_battledome_popup(tenv *env) {
+  if (!env || !env->usr) return;
+  tuser_data *usr = env->usr;
+  user_settings *usrs = &usr->usrs;
+  ImGuiViewport *vp = igGetMainViewport();
+
+  float popup_w = vp->WorkSize.x * 0.72f;
+  if (popup_w < homepage_px(330.0f))
+    popup_w = vp->WorkSize.x - homepage_px(20.0f);
+  if (popup_w > homepage_px(640.0f)) popup_w = homepage_px(640.0f);
+  igSetNextWindowSize((ImVec2){popup_w, 0.0f}, ImGuiCond_Appearing);
+
+  if (!igBeginPopupModal("Battledome", NULL,
+                         ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_AlwaysAutoResize))
+    return;
+
+  igPushFont(usr->imgui_data.regular_font[usrs->ui_font_size],
+             usr->imgui_data.regular_font[usrs->ui_font_size]->LegacySize);
+
+  igTextColored((ImVec4){1.0f, 0.82f, 0.30f, 1.0f}, "Battledome");
+  igPushTextWrapPos(0.0f);
+  igTextDisabled("These options work on Battledome servers. Add a server IP "
+                 "below to use the same rules on that server too.");
+  igPopTextWrapPos();
+  igSeparator();
+
+  /* Player userid: exactly the id the "!id" chat command prints. */
+  ensure_bd_client_id(usrs);
+  igText("Your userid");
+  igTextColored((ImVec4){1.0f, 0.82f, 0.30f, 1.0f}, "%s",
+                usrs->bd_client_id);
+  igPushTextWrapPos(0.0f);
+  igTextDisabled("This is your userid for custom servers");
+  igPopTextWrapPos();
+  {
+    bool just_copied = (igGetTime() - g_bd_uid_copied_at) < 2.0;
+    char copy_label[40];
+    snprintf(copy_label, sizeof copy_label, "%s##bd_copy_uid",
+             just_copied ? "Copied!" : "Copy userid");
+    if (igButton(copy_label, (ImVec2){-1, 0}) && usrs->bd_client_id[0]) {
+#ifdef ANDROID
+      android_jni_set_clipboard_text(usrs->bd_client_id);
+#else
+      igSetClipboardText(usrs->bd_client_id);
+#endif
+      g_bd_uid_copied_at = igGetTime();
+    }
+  }
+  igSeparator();
+
+  bool clean_lines = user_clean_lines(usrs);
+  if (igCheckbox("Clean lines", &clean_lines)) {
+    user_set_clean_lines(usrs, clean_lines);
+    save_user_settings(usrs);
+  }
+  if (igIsItemHovered(0))
+    igSetTooltip("Hides the food dots a Battledome server uses to draw rings, boxes and lines, and draws clean lines instead.");
+
+  bool clean_text = user_clean_text(usrs);
+  if (igCheckbox("Clean text", &clean_text)) {
+    user_set_clean_text(usrs, clean_text);
+    save_user_settings(usrs);
+  }
+  if (igIsItemHovered(0))
+    igSetTooltip("Hides the food dots a Battledome server uses to write texts, and draws clean text instead.");
+  igSeparator();
+
+  igText("Built-in servers (they receive your userid)");
+  for (int i = 0; i < server_bd_id_builtin_count(); i++)
+    igBulletText("%s", server_bd_id_builtin_get(i));
+  igSeparator();
+
+  igText("Servers you added (they receive your userid too)");
+  int n = bd_user_server_count();
+  if (n == 0) igTextDisabled("None added yet.");
+  for (int i = 0; i < n; i++) {
+    igPushID_Int(i);
+    igText("%s", bd_user_server_get(i));
+    igSameLine(0, -1);
+    if (igButton("Remove", (ImVec2){0, 0})) {
+      bd_user_server_remove(i);
+      igPopID();
+      break;
+    }
+    igPopID();
+  }
+
+  static char add_buf[BD_USER_SERVER_LEN];
+  static bool add_failed = false;
+  igSetNextItemWidth(-igGetFrameHeight() * 3.2f);
+  igInputTextWithHint("##bd_add", "ip:port  e.g. 1.2.3.4:444", add_buf,
+                      sizeof add_buf, ImGuiInputTextFlags_None, NULL, NULL);
+  if (igIsItemEdited()) add_failed = false;
+  igSameLine(0, -1);
+  if (igButton("Add##bd_add_btn", (ImVec2){-1, 0})) {
+    if (bd_user_server_add(add_buf)) {
+      add_buf[0] = 0;
+      add_failed = false;
+    } else {
+      add_failed = true;
+    }
+  }
+  if (add_failed)
+    igTextColored((ImVec4){1.0f, 0.45f, 0.35f, 1.0f},
+                  "Enter a valid IP (and port) that is not already added.");
+  igSeparator();
+
+  if (igButton("Close", (ImVec2){-1, 0})) igCloseCurrentPopup();
+  igPopFont();
+  igEndPopup();
+}
 #endif
 
 void ui_title_screen_init(tenv* env) {}
@@ -1360,6 +1482,10 @@ static void hp_play(tenv* env) {
                                  sizeof(usrs->server_address)))
       return;
   }
+  usr->gdata.preview_active = false;
+  usr->gdata.restart_req = false;
+  usr->gdata.suppress_reconnect = false;
+  game_data_reset(env);
   usr->gdata.conn = CONNECTING;
   usr->gdata.curr_screen = PLAYING;
   glfwSetTime(0);
@@ -1743,6 +1869,12 @@ void ui_title_screen(tenv* env) {
     if (hp_pill("##hp_support", "Support", &x, &by, 150))
       igOpenPopup_Str("Support Vlither", 0);
 
+    if (hp_pill("##hp_screenshots", "Screenshots", &x, &by, 200))
+      android_jni_open_screenshots();
+
+    if (hp_pill("##hp_battledome", "Battledome", &x, &by, 190))
+      igOpenPopup_Str("Battledome", 0);
+
     if (usr->r && usr->r->discord_ds) {
       if (x + 64.0f > g_bar_xmax) { x = g_bar_x0; by += 66.0f; }
       ImVec2 a, b;
@@ -1760,6 +1892,7 @@ void ui_title_screen(tenv* env) {
   draw_privacy_policy_popup(env);
 #ifdef ANDROID
   draw_support_popup(env);
+  draw_battledome_popup(env);
 #endif
 
   igPopStyleColor(6);

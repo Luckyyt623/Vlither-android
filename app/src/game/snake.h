@@ -6,6 +6,8 @@
 #include "rgb_skin.h"
 #include <stdint.h>
 
+#define SNAKE_ANT_MAX 11
+
 typedef struct snake {
   int id;
   int cv;
@@ -71,6 +73,13 @@ typedef struct snake {
   float vlither_tag_tip_vy;
   float vlither_tag_tip_mtm;
 
+  float atx[SNAKE_ANT_MAX];
+  float aty[SNAKE_ANT_MAX];
+  float atvx[SNAKE_ANT_MAX];
+  float atvy[SNAKE_ANT_MAX];
+  float atba;
+  float at_acc;
+
   float fxs[GD_EEZ];
   float fys[GD_EEZ];
   float fchls[GD_EEZ];
@@ -88,6 +97,7 @@ typedef struct snake {
   bool ntl_tag_follow_ready;
   bool vlither_tag_follow_ready;
   bool vlither_tag_tip_ready;
+  bool antenna_shown;
 
   body_part* pts;
   gpt* gptz;

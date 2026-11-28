@@ -40,11 +40,11 @@ import kotlin.math.min
 object GameplayCaptureController {
     const val CAPTURE_REQUEST_CODE = 4404
     private const val TAG = "VlitherCapture"
-    private const val SCREENSHOT_DELAY_MS = 150L
+    private const val SCREENSHOT_DELAY_MS = 220L
 
     private var recordingEnabled = false
     private var screenshotsEnabled = false
-    private var sessionActive = false
+    @Volatile private var sessionActive = false
     private var consentOpen = false
     private val imageWriter = Executors.newSingleThreadExecutor()
 
@@ -56,6 +56,7 @@ object GameplayCaptureController {
     ) {
         recordingEnabled = enableRecording
         screenshotsEnabled = enableScreenshots
+        ScreenshotSettings.migrateLegacy(activity, enableScreenshots)
         val activeChanged = sessionActive != active
         sessionActive = active
 
@@ -116,12 +117,19 @@ object GameplayCaptureController {
         )
     }
 
-    fun onConfirmedKill(activity: GameActivity) {
-        if (!screenshotsEnabled || !sessionActive) return
+    /**
+     * Called from native on every confirmed kill. Returns the screenshot mode so native can
+     * force the HUD hidden/shown around the capture: 0 = off, 1 = take normal, 2 = take with HUD.
+     */
+    fun onConfirmedKill(activity: GameActivity): Int {
+        if (!sessionActive || activity.isFinishing) return 0
+        val mode = ScreenshotSettings.mode(activity)
+        if (mode == 0) return 0
         Handler(Looper.getMainLooper()).postDelayed({
-            if (!screenshotsEnabled || !sessionActive || activity.isFinishing) return@postDelayed
+            if (!sessionActive || activity.isFinishing) return@postDelayed
             captureWindow(activity)
         }, SCREENSHOT_DELAY_MS)
+        return mode
     }
 
     private fun captureWindow(activity: GameActivity) {
@@ -138,74 +146,15 @@ object GameplayCaptureController {
                     return@request
                 }
                 imageWriter.execute {
-                    val saved = saveKillScreenshot(activity.applicationContext, bitmap)
+                    // Saved silently into the in-app Screenshots store (48 hour expiry).
+                    // No gallery copy and no on-screen notification.
+                    ScreenshotStore.saveBitmap(activity.applicationContext, bitmap)
                     bitmap.recycle()
-                    if (saved) {
-                        Handler(Looper.getMainLooper()).post {
-                            Toast.makeText(
-                                activity, "Kill screenshot saved", Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
                 }
             }, Handler(Looper.getMainLooper()))
         } catch (e: Exception) {
             bitmap.recycle()
             Log.e(TAG, "Could not capture kill screenshot", e)
-        }
-    }
-
-    private fun saveKillScreenshot(context: Context, bitmap: Bitmap): Boolean {
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
-        val name = "Vlither-Kill-$stamp.png"
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                    put(
-                        MediaStore.Images.Media.RELATIVE_PATH,
-                        "${Environment.DIRECTORY_PICTURES}/Vlither/Kills"
-                    )
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
-                ) ?: return false
-                var ok = false
-                try {
-                    resolver.openOutputStream(uri, "w")?.use { stream ->
-                        ok = bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-                    }
-                    if (ok) {
-                        values.clear()
-                        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                        resolver.update(uri, values, null, null)
-                    } else {
-                        resolver.delete(uri, null, null)
-                    }
-                } catch (e: Exception) {
-                    resolver.delete(uri, null, null)
-                    throw e
-                }
-                ok
-            } else {
-                val root = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-                    ?: context.filesDir
-                val dir = File(root, "Vlither/Kills").apply { mkdirs() }
-                val file = File(dir, name)
-                FileOutputStream(file).use {
-                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) return false
-                }
-                MediaScannerConnection.scanFile(
-                    context, arrayOf(file.absolutePath), arrayOf("image/png"), null
-                )
-                true
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Could not save kill screenshot", e)
-            false
         }
     }
 

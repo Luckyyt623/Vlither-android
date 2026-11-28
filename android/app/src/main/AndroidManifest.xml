@@ -76,6 +76,15 @@
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
         </activity>
 
+        <activity
+            android:name=".ScreenshotsActivity"
+            android:label="Screenshots"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation"
+            android:screenOrientation="fullSensor"
+            android:exported="false"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        </activity>
+
         <receiver
             android:name=".EventNotificationReceiver"
             android:exported="false" />
