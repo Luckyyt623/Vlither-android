@@ -40,7 +40,9 @@ import kotlin.math.min
 object GameplayCaptureController {
     const val CAPTURE_REQUEST_CODE = 4404
     private const val TAG = "VlitherCapture"
-    private const val SCREENSHOT_DELAY_MS = 220L
+    private const val SCREENSHOT_DELAY_MS = 220L        // "Freeze the snake" options
+    private const val FAST_SCREENSHOT_DELAY_MS = 100L   // "Fast screenshot" options
+    private const val FREEZE_FLAG = 0x10                // returned to native with the mode
 
     private var recordingEnabled = false
     private var screenshotsEnabled = false
@@ -120,16 +122,21 @@ object GameplayCaptureController {
     /**
      * Called from native on every confirmed kill. Returns the screenshot mode so native can
      * force the HUD hidden/shown around the capture: 0 = off, 1 = take normal, 2 = take with HUD.
+     * FREEZE_FLAG (0x10) is added when "Freeze the snake" is chosen: native then keeps the
+     * victim on screen until the picture is taken. Without it ("Fast screenshot") the victim
+     * fades out normally and the picture is taken sooner.
      */
-    fun onConfirmedKill(activity: GameActivity): Int {
+    fun onConfirmedKill(activity: GameActivity, @Suppress("UNUSED_PARAMETER") deathAgoMs: Int): Int {
         if (!sessionActive || activity.isFinishing) return 0
         val mode = ScreenshotSettings.mode(activity)
         if (mode == 0) return 0
+        val freeze = ScreenshotSettings.freeze(activity)
+        val delay = if (freeze) SCREENSHOT_DELAY_MS else FAST_SCREENSHOT_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
             if (!sessionActive || activity.isFinishing) return@postDelayed
             captureWindow(activity)
-        }, SCREENSHOT_DELAY_MS)
-        return mode
+        }, delay)
+        return if (freeze) (mode or FREEZE_FLAG) else mode
     }
 
     private fun captureWindow(activity: GameActivity) {

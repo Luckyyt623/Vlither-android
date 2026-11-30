@@ -164,7 +164,6 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
   game_data* gdata = &usr->gdata;
   struct mg_connection* c = gdata->connection;
 
-  net_log_packet("RX", a, a_len);
   char cmd = (char)a[0];
 
   int alen = a_len;
@@ -176,7 +175,6 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     uint8_t secret[27] = {0};
     decode_secret(a, a_len, secret);
     net_log_join("RX '6' challenge len=%d -> sending decoded secret (27B)", a_len);
-    net_log_packet("TX", secret, 27);
     mg_ws_send(c, secret, 27, WEBSOCKET_OP_BINARY);
 
     if (server_bd_id_should_send(usrs->server_address)) {
@@ -184,7 +182,6 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       uint8_t bd_msg[1 + 16];
       bd_msg[0] = BD_ID_OPCODE;
       memcpy(bd_msg + 1, usrs->bd_client_id, 16);
-      net_log_packet("TX", bd_msg, (int)sizeof bd_msg);
       mg_ws_send(c, bd_msg, sizeof bd_msg, WEBSOCKET_OP_BINARY);
     }
 
@@ -192,9 +189,9 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     uint8_t* ba = NULL;
     uint8_t* skin_compressed = NULL;
     int skin_compressed_len = 0;
-    /* Official servers get exactly what the web client sends:
-       [115,30,ver,cpw(20),skin,nick_len,nick,0,255,custom skin bytes].
-       The marker/tag extension is only for custom and Battledome servers. */
+    /* Official servers get what the web client sends:
+       [115,30,ver,cpw(20),skin,nick_len,nick,0,255, 8 byte header + skin pairs].
+       Accessory and the tag marker bytes are only for custom and Battledome servers. */
     bool official = !bd_is_battledome_server(env, usrs->server_address);
     int selected_tag = usrs->ntl_tag_id;
     bool packet_tag = !official && ntl_tags_is_packet_tag(selected_tag);
@@ -234,7 +231,9 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
     m++;
 
     if (send_skin_payload) {
-     if (!official) {
+      /* The 8 byte header is part of the skin data the web client sends
+         (its custom skin array starts with it, readers skip it with m = 8),
+         so it is written for official servers too. */
       uint8_t marker0 = 255;
       uint8_t marker1 = 255;
       uint8_t marker6 = (uint8_t)(rand() % 256);
@@ -257,7 +256,6 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
       ba[m++] = 0;
       ba[m++] = marker6;
       ba[m++] = rand() % 256;
-     }
 
       for (int i = 0; i < skin_compressed_len; i++) ba[m++] = skin_compressed[i];
       tdarray_destroy(skin_compressed);
@@ -265,7 +263,6 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
 
     net_log_join("TX spawn packet len=%d nick='%s' official=%d tag=%d custom_skin=%d",
                  m, usrs->nickname, (int)official, selected_tag, (int)custom_for_server);
-    net_log_packet("TX", ba, m);
     mg_ws_send(c, ba, m, WEBSOCKET_OP_BINARY);
     snakey_rain_on_spawn(env, ba, (size_t)m);
     free(ba);
@@ -567,6 +564,9 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
             o->dead = true;
             o->dead_amt = 0;
             o->edir = 0;
+#ifdef ANDROID
+            if (!gdata->preview_active) android_jni_note_snake_death();
+#endif
           } else {
             tdarray_push(&gdata->data.pts_dp, &o->pts);
             tdarray_push(&gdata->data.gptz_dp, &o->gptz);
@@ -1508,9 +1508,7 @@ void server_callback(struct mg_connection* c, int ev, void* ev_data) {
     {
       uint8_t p1[1] = {1};
       uint8_t p2[2] = {'c', 0};
-      net_log_packet("TX", p1, 1);
       mg_ws_send(c, p1, 1, WEBSOCKET_OP_BINARY);
-      net_log_packet("TX", p2, 2);
       mg_ws_send(c, p2, 2, WEBSOCKET_OP_BINARY);
     }
   } else if (ev == MG_EV_WS_MSG) {

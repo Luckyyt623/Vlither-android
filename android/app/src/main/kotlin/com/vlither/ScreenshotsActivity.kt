@@ -176,8 +176,15 @@ object ScreenshotSettings {
 
     fun style(context: Context): Int =
         prefs(context).getInt("style", STYLE_NORMAL).let {
-            if (it == STYLE_HUD) STYLE_HUD else STYLE_NORMAL
+            if (it == STYLE_HUD) it else STYLE_NORMAL
         }
+
+    /** true = "Freeze the snake", false = "Fast screenshot" (victim fades out as usual). */
+    fun freeze(context: Context): Boolean = prefs(context).getBoolean("freeze", false)
+
+    fun setFreeze(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean("freeze", value).apply()
+    }
 
     /** 0 = off, 1 = take normal, 2 = take with HUD. */
     fun mode(context: Context): Int = if (enabled(context)) style(context) else 0
@@ -534,26 +541,26 @@ class ScreenshotsActivity : Activity() {
         val group = android.widget.RadioGroup(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val normal = android.widget.RadioButton(this).apply {
+        fun option(label: String) = android.widget.RadioButton(this).apply {
             id = View.generateViewId()
-            text = "Take normal  (HUD hidden)"
+            text = label
             setTextColor(Color.WHITE)
             textSize = 14f
         }
-        val hud = android.widget.RadioButton(this).apply {
-            id = View.generateViewId()
-            text = "Take with HUD  (stats, leaderboard, minimap)"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-        }
-        group.addView(normal)
-        group.addView(hud)
+        val fastNormal = option("Fast screenshot: take normal  (HUD hidden)")
+        val fastHud = option("Fast screenshot: take with HUD  (stats, leaderboard, minimap)")
+        val freezeNormal = option("Freeze the snake: take normal  (HUD hidden)")
+        val freezeHud = option("Freeze the snake: take with HUD  (stats, leaderboard, minimap)")
+        val options = listOf(fastNormal, fastHud, freezeNormal, freezeHud)
+        options.forEach { group.addView(it) }
         card.addView(group)
 
         val hint = TextView(this).apply {
             text = "The on-screen buttons (joystick, boost, zoom bar, key buttons) are always " +
                 "hidden in the picture; the arrow stays. The HUD is hidden or shown just for " +
-                "the shot, so the screen may blink for a moment after a kill. Kills in the " +
+                "the shot, so the screen may blink for a moment after a kill. Fast screenshot " +
+                "is taken right away and the victim fades out as usual. Freeze the snake " +
+                "keeps the victim on screen until the picture is taken. Kills in the " +
                 "first 5 seconds after joining are ignored."
             setTextColor(0xFF9AA0B4.toInt())
             textSize = 11f
@@ -561,14 +568,19 @@ class ScreenshotsActivity : Activity() {
         card.addView(hint)
 
         fun applyEnabledState(on: Boolean) {
-            normal.isEnabled = on
-            hud.isEnabled = on
-            normal.alpha = if (on) 1f else 0.45f
-            hud.alpha = if (on) 1f else 0.45f
+            options.forEach {
+                it.isEnabled = on
+                it.alpha = if (on) 1f else 0.45f
+            }
         }
 
-        if (ScreenshotSettings.style(this) == ScreenshotSettings.STYLE_HUD) hud.isChecked = true
-        else normal.isChecked = true
+        val hudStyle = ScreenshotSettings.style(this) == ScreenshotSettings.STYLE_HUD
+        when {
+            ScreenshotSettings.freeze(this) && hudStyle -> freezeHud.isChecked = true
+            ScreenshotSettings.freeze(this) -> freezeNormal.isChecked = true
+            hudStyle -> fastHud.isChecked = true
+            else -> fastNormal.isChecked = true
+        }
         applyEnabledState(toggle.isChecked)
 
         toggle.setOnCheckedChangeListener { _, checked ->
@@ -577,11 +589,13 @@ class ScreenshotsActivity : Activity() {
             styleKillButton()
         }
         group.setOnCheckedChangeListener { _, checkedId ->
+            val hudPicked = checkedId == fastHud.id || checkedId == freezeHud.id
+            val freezePicked = checkedId == freezeNormal.id || checkedId == freezeHud.id
             ScreenshotSettings.setStyle(
                 this,
-                if (checkedId == hud.id) ScreenshotSettings.STYLE_HUD
-                else ScreenshotSettings.STYLE_NORMAL
+                if (hudPicked) ScreenshotSettings.STYLE_HUD else ScreenshotSettings.STYLE_NORMAL
             )
+            ScreenshotSettings.setFreeze(this, freezePicked)
         }
         return card
     }

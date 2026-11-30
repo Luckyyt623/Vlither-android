@@ -3,7 +3,6 @@ import sys
 import os
 import shutil
 
-
 def compile_shader(input_path, output_path, stage, entry):
     cmd = [
         "slangc",

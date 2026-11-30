@@ -1,11 +1,18 @@
 #ifndef NET_LOG_H
 #define NET_LOG_H
 
-#include <stdint.h>
+#include <stddef.h>
 
+/* Server-joining log. Lives in memory only: nothing is written to the phone
+ * and it is gone when the game restarts. */
 void net_log_init(void);
 void net_log_join(const char* fmt, ...);
-void net_log_packet(const char* dir, const uint8_t* data, int len);
-const char* net_log_get_dir(void);
+
+/* Number of stored lines. */
+int net_log_count(void);
+/* Copies all lines (oldest first, '\n' separated) into out. Returns length. */
+size_t net_log_snapshot(char* out, size_t out_size);
+/* Deletes every stored line. */
+void net_log_clear(void);
 
 #endif

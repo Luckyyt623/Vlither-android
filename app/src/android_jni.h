@@ -19,6 +19,8 @@ bool android_jni_request_custom_arrow(void);
 bool android_jni_request_profile_image(void);
 bool android_jni_request_custom_background(void);
 bool android_jni_request_settings_backup(void);
+/* Saves text as a .txt in Downloads/Vlither (server-joining logs). */
+bool android_jni_save_log_text(const char* text);
 bool android_jni_request_settings_restore(void);
 unsigned char* android_jni_decode_asset_rgba(const char* asset_path,
                                              int* width, int* height);
@@ -69,6 +71,10 @@ bool android_jni_get_kill_screenshot(void);
 void android_jni_set_kill_screenshot(bool enabled);
 /* 0 = no override, 1 = force HUD hidden, 2 = force HUD shown (kill screenshot window) */
 int  android_jni_capture_hud_override(void);
+/* nonzero while a kill screenshot is pending: dying snakes stay frozen */
+int  android_jni_capture_freeze_death(void);
+/* a snake just died (kill packet): remembers when, for the "moment of death" shot */
+void android_jni_note_snake_death(void);
 
 enum {
     AJNI_AUDIO_EAT = 0,

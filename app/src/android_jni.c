@@ -64,8 +64,10 @@ void android_jni_capture_sync(bool recording_enabled,
 }
 
 static int s_cap_mode = 0;
+static bool s_cap_freeze = false;
 static long long s_cap_from_ms = 0;
 static long long s_cap_to_ms = 0;
+static long long s_last_death_ms = 0;
 
 static long long android_jni_cap_now_ms(void) {
     struct timespec ts;
@@ -84,6 +86,15 @@ int android_jni_capture_hud_override(void) {
     return 0;
 }
 
+int android_jni_capture_freeze_death(void) {
+    if (s_cap_mode == 0 || !s_cap_freeze) return 0;
+    return android_jni_cap_now_ms() <= s_cap_to_ms;
+}
+
+void android_jni_note_snake_death(void) {
+    s_last_death_ms = android_jni_cap_now_ms();
+}
+
 void android_jni_capture_confirmed_kill(void) {
     if (!g_android_app || !g_android_app->activity ||
         !g_android_app->activity->vm || !g_android_app->activity->clazz)
@@ -100,16 +111,27 @@ void android_jni_capture_confirmed_kill(void) {
     jclass cls = (*env)->GetObjectClass(env, g_android_app->activity->clazz);
     if (cls && !(*env)->ExceptionCheck(env)) {
         jmethodID mid = (*env)->GetStaticMethodID(
-            env, cls, "onConfirmedKill", "(Landroid/app/Activity;)I");
+            env, cls, "onConfirmedKill", "(Landroid/app/Activity;I)I");
         if (mid && !(*env)->ExceptionCheck(env)) {
             /* Kotlin returns 0 = off, 1 = take normal, 2 = take with HUD */
+            /* ms since the newest snake death, -1 if none in the last 1.5 s */
+            long long dnow = android_jni_cap_now_ms();
+            jint death_ago = -1;
+            if (s_last_death_ms > 0 && dnow >= s_last_death_ms &&
+                dnow - s_last_death_ms <= 1500)
+                death_ago = (jint)(dnow - s_last_death_ms);
             jint mode = (*env)->CallStaticIntMethod(
-                env, cls, mid, g_android_app->activity->clazz);
-            if (!(*env)->ExceptionCheck(env) && (mode == 1 || mode == 2)) {
+                env, cls, mid, g_android_app->activity->clazz, death_ago);
+            /* low bits = 1 normal / 2 HUD, 0x10 = "Freeze the snake" chosen */
+            int base = (int)(mode & 3);
+            bool freeze = (mode & 0x10) != 0;
+            if (!(*env)->ExceptionCheck(env) && (base == 1 || base == 2)) {
                 long long now = android_jni_cap_now_ms();
-                s_cap_mode = (int)mode;
-                s_cap_from_ms = now + 90;
-                s_cap_to_ms = now + 400;
+                s_cap_mode = base;
+                s_cap_freeze = freeze;
+                /* Fast screenshot: picture comes sooner, victim is not frozen. */
+                s_cap_from_ms = now + (freeze ? 90 : 0);
+                s_cap_to_ms = now + (freeze ? 400 : 300);
             }
         }
     }
@@ -372,6 +394,48 @@ static bool android_jni_request_settings_action(const char* method_name) {
         if (mid && !(*env)->ExceptionCheck(env))
             result = (*env)->CallStaticBooleanMethod(
                 env, cls, mid, g_android_app->activity->clazz) == JNI_TRUE;
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    if (attached) (*vm)->DetachCurrentThread(vm);
+    return result;
+}
+
+/* Saves the server-joining log text as a .txt file the player can share.
+   Kotlin side shows a toast with the location. */
+bool android_jni_save_log_text(const char* text) {
+    if (!text || !g_android_app || !g_android_app->activity ||
+        !g_android_app->activity->vm || !g_android_app->activity->clazz)
+        return false;
+    JavaVM* vm = g_android_app->activity->vm;
+    JNIEnv* env = NULL;
+    bool attached = false;
+    jint status = (*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return false;
+        attached = true;
+    } else if (status != JNI_OK || !env) return false;
+
+    bool result = false;
+    jclass cls = (*env)->GetObjectClass(env, g_android_app->activity->clazz);
+    if (cls && !(*env)->ExceptionCheck(env)) {
+        jmethodID mid = (*env)->GetStaticMethodID(
+            env, cls, "saveLogUtf8", "(Landroid/app/Activity;[B)Z");
+        if (mid && !(*env)->ExceptionCheck(env)) {
+            size_t length = strlen(text);
+            if (length > 1048576u) length = 1048576u;
+            jbyteArray bytes = (*env)->NewByteArray(env, (jsize)length);
+            if (bytes && !(*env)->ExceptionCheck(env)) {
+                if (length > 0)
+                    (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)length,
+                                               (const jbyte*)text);
+                if (!(*env)->ExceptionCheck(env))
+                    result = (*env)->CallStaticBooleanMethod(
+                        env, cls, mid, g_android_app->activity->clazz,
+                        bytes) == JNI_TRUE;
+                (*env)->DeleteLocalRef(env, bytes);
+            }
+        }
     }
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (cls) (*env)->DeleteLocalRef(env, cls);

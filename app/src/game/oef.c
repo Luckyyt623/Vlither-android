@@ -6,6 +6,9 @@
 #include "ntl_team.h"
 
 #include "../user.h"
+#ifdef ANDROID
+#include "../android_jni.h"
+#endif
 
 static double ping_clock_ms(void) { return glfwGetTime() * 1000.0; }
 
@@ -391,12 +394,20 @@ void oef(tenv* env) {
       }
     }
     if (o->dead) {
-      o->dead_amt += gdata->data.vfr * (mode->death_effect ? 0.02f : 0.03f);
-      if (o->dead_amt >= 1) {
-        tdarray_push(&gdata->data.pts_dp, &o->pts);
-        tdarray_push(&gdata->data.gptz_dp, &o->gptz);
+#ifdef ANDROID
+      if (android_jni_capture_freeze_death()) {
+        /* Kill screenshot pending: keep the victim looking alive. */
+        if (o->dead_amt < 0.2f) o->dead_amt = 0;
+      } else
+#endif
+      {
+        o->dead_amt += gdata->data.vfr * (mode->death_effect ? 0.02f : 0.03f);
+        if (o->dead_amt >= 1) {
+          tdarray_push(&gdata->data.pts_dp, &o->pts);
+          tdarray_push(&gdata->data.gptz_dp, &o->gptz);
 
-        tdarray_remove(gdata->data.snakes, i);
+          tdarray_remove(gdata->data.snakes, i);
+        }
       }
     } else if (o->alive_amt != 1) {
       o->alive_amt += gdata->data.vfr * 0.02f;

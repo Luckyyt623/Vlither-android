@@ -350,6 +350,66 @@ class GameActivity : NativeActivity() {
         }
 
         @JvmStatic
+        fun saveLogUtf8(activity: Activity, utf8: ByteArray): Boolean {
+            return try {
+                Thread({
+                    var destination: android.net.Uri? = null
+                    try {
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                            .format(Date())
+                        val fileName = "Vlither-server-join-logs-$stamp.txt"
+                        val where: String
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val values = ContentValues().apply {
+                                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                                put(MediaStore.MediaColumns.RELATIVE_PATH,
+                                    "${Environment.DIRECTORY_DOWNLOADS}/Vlither")
+                                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                            }
+                            val uri = activity.contentResolver.insert(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                ?: throw IllegalStateException("Could not create Downloads file")
+                            destination = uri
+                            activity.contentResolver.openOutputStream(uri, "wt")?.use {
+                                it.write(utf8)
+                            } ?: throw IllegalStateException("Could not open Downloads file")
+                            values.clear()
+                            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                            activity.contentResolver.update(uri, values, null, null)
+                            where = "Downloads/Vlither"
+                        } else {
+                            val dir = File(activity.getExternalFilesDir(null), "Vlither")
+                            if (!dir.exists()) dir.mkdirs()
+                            File(dir, fileName).writeBytes(utf8)
+                            where = dir.absolutePath
+                        }
+                        activity.runOnUiThread {
+                            Toast.makeText(activity,
+                                "Logs saved in $where\n$fileName",
+                                Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        destination?.let {
+                            try { activity.contentResolver.delete(it, null, null) }
+                            catch (_: Exception) { }
+                        }
+                        Log.e(TAG, "Could not save server-join logs", e)
+                        activity.runOnUiThread {
+                            Toast.makeText(activity,
+                                "Saving logs failed: ${e.message ?: "storage error"}",
+                                Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }, "VlitherSaveLogs").start()
+                true
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not start log save", e)
+                false
+            }
+        }
+
+        @JvmStatic
         fun requestSettingsRestore(activity: Activity): Boolean {
             return try {
                 activity.runOnUiThread {
@@ -501,9 +561,9 @@ class GameActivity : NativeActivity() {
         }
 
         @JvmStatic
-        fun onConfirmedKill(activity: Activity): Int {
+        fun onConfirmedKill(activity: Activity, deathAgoMs: Int): Int {
             val game = activity as? GameActivity ?: return 0
-            return GameplayCaptureController.onConfirmedKill(game)
+            return GameplayCaptureController.onConfirmedKill(game, deathAgoMs)
         }
 
         /** Same switch as "Take screenshot on kill" on the Screenshots page. */

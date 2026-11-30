@@ -6,6 +6,7 @@
 #endif
 
 #include "../network/server.h"
+#include "../network/net_log.h"
 #include "../user.h"
 #include "../game/vlither_tags.h"
 #include "../game/snakey_rain.h"
@@ -995,6 +996,83 @@ static void draw_support_popup(tenv *env) {
   igEndPopup();
 }
 
+static double g_logs_saved_at = -10.0;
+
+static void draw_logs_popup(tenv *env) {
+  if (!env || !env->usr) return;
+  tuser_data *usr = env->usr;
+  user_settings *usrs = &usr->usrs;
+  ImGuiViewport *vp = igGetMainViewport();
+
+  float popup_w = vp->WorkSize.x * 0.80f;
+  if (popup_w < homepage_px(330.0f))
+    popup_w = vp->WorkSize.x - homepage_px(20.0f);
+  if (popup_w > homepage_px(700.0f)) popup_w = homepage_px(700.0f);
+  igSetNextWindowSize((ImVec2){popup_w, 0.0f}, ImGuiCond_Appearing);
+
+  if (!igBeginPopupModal("Logs", NULL,
+                         ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_AlwaysAutoResize))
+    return;
+
+  igPushFont(usr->imgui_data.regular_font[usrs->ui_font_size],
+             usr->imgui_data.regular_font[usrs->ui_font_size]->LegacySize);
+
+  igTextColored((ImVec4){1.0f, 0.82f, 0.30f, 1.0f}, "Logs");
+  igPushTextWrapPos(0.0f);
+  igTextDisabled("This is server joining logs. If you can't join a server, "
+                 "just download the logs and share them with the developer "
+                 "of the mod or any AI.");
+  igTextDisabled("Logs are kept only while the game is open. They are "
+                 "deleted when you restart the game.");
+  igPopTextWrapPos();
+  igSeparator();
+
+  static char text[32768];
+  size_t len = net_log_snapshot(text, sizeof text);
+  int lines = net_log_count();
+  igText("%d log lines", lines);
+
+  float box_h = vp->WorkSize.y * 0.38f;
+  if (box_h < homepage_px(140.0f)) box_h = homepage_px(140.0f);
+  igBeginChild_Str("##server_join_logs", (ImVec2){-1, box_h},
+                   ImGuiChildFlags_Borders,
+                   ImGuiWindowFlags_HorizontalScrollbar);
+  if (len == 0) {
+    igTextDisabled("No server joining logs yet. Try joining a server first.");
+  } else {
+    igTextUnformatted(text, text + len);
+  }
+  igEndChild();
+
+  bool just_saved = (igGetTime() - g_logs_saved_at) < 3.0;
+  char dl_label[48];
+  snprintf(dl_label, sizeof dl_label, "%s##logs_download",
+           just_saved ? "Saving..." : "Download logs");
+  ImVec2 logs_avail;
+  igGetContentRegionAvail(&logs_avail);
+  float half_w = (logs_avail.x - igGetStyle()->ItemSpacing.x) * 0.5f;
+  if (igButton(dl_label, (ImVec2){half_w, 0}) && len > 0) {
+#ifdef ANDROID
+    android_jni_save_log_text(text);
+#else
+    {
+      FILE *lf = fopen("Vlither_server_join_logs.txt", "w");
+      if (lf) { fputs(text, lf); fclose(lf); }
+    }
+#endif
+    g_logs_saved_at = igGetTime();
+  }
+  igSameLine(0, -1);
+  if (igButton("Delete logs##logs_delete", (ImVec2){-1, 0}))
+    net_log_clear();
+
+  if (igButton("Close##logs_close", (ImVec2){-1, 0})) igCloseCurrentPopup();
+  igPopFont();
+  igEndPopup();
+}
+
 static double g_bd_uid_copied_at = -10.0;
 
 static void draw_battledome_popup(tenv *env) {
@@ -1875,6 +1953,9 @@ void ui_title_screen(tenv* env) {
     if (hp_pill("##hp_battledome", "Battledome", &x, &by, 190))
       igOpenPopup_Str("Battledome", 0);
 
+    if (hp_pill("##hp_logs", "Logs", &x, &by, 130))
+      igOpenPopup_Str("Logs", 0);
+
     if (usr->r && usr->r->discord_ds) {
       if (x + 64.0f > g_bar_xmax) { x = g_bar_x0; by += 66.0f; }
       ImVec2 a, b;
@@ -1893,6 +1974,7 @@ void ui_title_screen(tenv* env) {
 #ifdef ANDROID
   draw_support_popup(env);
   draw_battledome_popup(env);
+  draw_logs_popup(env);
 #endif
 
   igPopStyleColor(6);

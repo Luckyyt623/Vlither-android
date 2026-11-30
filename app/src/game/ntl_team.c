@@ -2127,7 +2127,7 @@ void ntl_team_panel(tenv *env) {
     igCheckbox("Show FPS & ping in player list##vlither",
                &us->vlither_show_player_stats);
     ntl_draw_friends_zoom_control(us, "##vlither_friends_zoom");
-    igTextDisabled("Minimap players use the Team dots style from NTL Players & minimap.");
+    igTextDisabled("Minimap players use the Team dots style from NTL Minimap tab.");
     if (igCollapsingHeader_TreeNodeFlags("My map colour & emoji",
                                          ImGuiTreeNodeFlags_None)) {
       bool profile_changed = false;
@@ -2501,25 +2501,36 @@ void ntl_team_panel(tenv *env) {
       int on_server = 0;
       for (int i = 0; i < S.count; ++i)
         if (same_server(S.members[i].srv, us->server_address)) ++on_server;
-      igSeparatorText("Teammates on your server");
-      igText("%d teammate%s here", on_server, on_server == 1 ? "" : "s");
+      igSeparatorText("Online players");
+      igText("%d here, %d total", on_server, S.count);
       igBeginChild_Str("##ntl_teammate_names", (ImVec2){0, 0},
                        ImGuiChildFlags_None,
                        ImGuiWindowFlags_AlwaysVerticalScrollbar);
       igPushFont(u->imgui_data.mono_font_bold[FONT_SIZE_REGULAR],
                  u->imgui_data.mono_font_bold[FONT_SIZE_REGULAR]->LegacySize *
                      us->friends_panel_zoom);
-      if (on_server == 0) {
-        igTextDisabled("No teammates on your server right now.");
+      if (S.count == 0) {
+        igTextDisabled("No NTL players received yet.");
       } else {
-        for (int i = 0; i < S.count; ++i) {
-          ntl_member *m = &S.members[i];
-          if (!same_server(m->srv, us->server_address)) continue;
-          const char *clean = ntl_clean_name(m->nick);
-          igTextColored(ntl_unique_color(clean, 0x4e544c31u), "● %s", clean);
-          if (m->score > 0) {
-            igSameLine(0, 8);
-            igTextDisabled("Score %d", m->score);
+        /* pass 0 = same server first, pass 1 = other servers */
+        for (int pass = 0; pass < 2; ++pass) {
+          for (int i = 0; i < S.count; ++i) {
+            ntl_member *m = &S.members[i];
+            bool same = same_server(m->srv, us->server_address);
+            if (same == (pass == 1)) continue;
+            ntl_draw_team_player_row(us, m, true);
+            char status[96];
+            if (m->score > 0)
+              snprintf(status, sizeof status, "%s | Score %d",
+                       same ? "Same server" : "Other server", m->score);
+            else
+              snprintf(status, sizeof status, "%s",
+                       same ? "Same server" : "Other server");
+            ntl_draw_wrapped_color(
+                same ? (ImVec4){0.35f, 1.0f, 0.5f, 1.0f}
+                     : (ImVec4){0.65f, 0.65f, 0.65f, 1.0f},
+                status);
+            igSpacing();
           }
         }
       }
@@ -2528,7 +2539,7 @@ void ntl_team_panel(tenv *env) {
       igEndTabItem();
     }
 
-    if (igBeginTabItem("Players & minimap", NULL, ImGuiTabItemFlags_None)) {
+    if (igBeginTabItem("Minimap", NULL, ImGuiTabItemFlags_None)) {
       igSeparatorText("Minimap player dots");
       igCheckbox("Show teammates on minimap", &us->ntl_show_teammates);
       igCheckbox("Show teammate names", &us->ntl_marker_labels);
@@ -2561,36 +2572,6 @@ void ntl_team_panel(tenv *env) {
                    ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar);
       igSpacing();
 
-      igSeparatorText("Online players");
-      igBeginChild_Str("##ntl_members", (ImVec2){0, 0},
-                       ImGuiChildFlags_None,
-                       ImGuiWindowFlags_AlwaysVerticalScrollbar);
-      igPushFont(u->imgui_data.mono_font_bold[FONT_SIZE_REGULAR],
-                 u->imgui_data.mono_font_bold[FONT_SIZE_REGULAR]->LegacySize *
-                     us->friends_panel_zoom);
-      if (S.count == 0) {
-        igTextDisabled("No NTL players received yet.");
-      } else {
-        for (int i = 0; i < S.count; ++i) {
-          ntl_member *m = &S.members[i];
-          ntl_draw_team_player_row(us, m, true);
-          bool same = same_server(m->srv, us->server_address);
-          char status[96];
-          if (m->score > 0)
-            snprintf(status, sizeof status, "%s | Score %d",
-                     same ? "Same server" : "Other server", m->score);
-          else
-            snprintf(status, sizeof status, "%s",
-                     same ? "Same server" : "Other server");
-          ntl_draw_wrapped_color(
-              same ? (ImVec4){0.35f, 1.0f, 0.5f, 1.0f}
-                   : (ImVec4){0.65f, 0.65f, 0.65f, 1.0f},
-              status);
-          igSpacing();
-        }
-      }
-      igPopFont();
-      igEndChild();
       igEndTabItem();
     }
     igEndTabBar();
