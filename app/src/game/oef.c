@@ -4,6 +4,7 @@
 #include "oef.h"
 #include <math.h>
 #include "ntl_team.h"
+#include "ui_overlay.h"
 
 #include "../user.h"
 #ifdef ANDROID
@@ -66,6 +67,10 @@ void ping_mark_received(game_data* gdata) {
   } else if (rtt > gdata->data.ping_peak) {
     gdata->data.ping_peak = rtt;
   }
+
+  ntl_histogram_record(now, true, (float)rtt, true, (!gdata->closed && gdata->ws_opened && gdata->data.follow_view),
+                       (!gdata->closed && gdata->ws_opened), (float)gdata->data.fps,
+                       (float)gdata->data.ping);
 }
 
 void time_step(tenv* env) {

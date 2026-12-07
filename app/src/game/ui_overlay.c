@@ -100,6 +100,361 @@ static void draw_world_center_marker(tenv* env, float half_width,
                        IM_COL32(255, 42, 52, 185), 64, stroke);
 }
 
+#define NTL_HIST_CAP 4608
+#define NTL_HIST_WINDOW_MS 120000.0
+#define NTL_HIST_MAX_BUCKETS 512
+
+typedef struct {
+  double t;
+  float ping_v;
+  float fps_v;
+  uint8_t has_ping;
+  uint8_t has_fps;
+} ntl_hist_sample;
+
+static ntl_hist_sample s_hist_buf[NTL_HIST_CAP];
+static int s_hist_head = 0;
+static int s_hist_count = 0;
+static double s_hist_last_sample = 0.0;
+static double s_hist_pause_off = 0.0;
+static double s_hist_pause_start = 0.0;
+static double s_hist_last_t = 0.0;
+static float s_hist_ping_ema = 0.0f;
+static float s_hist_ping_mad = 4.0f;
+static float s_hist_fps_ema = 0.0f;
+
+void ntl_histogram_record(double now_ms, bool force, float pong_ms,
+                          bool has_pong, bool playing, bool connected,
+                          float fps_val, float ping_val) {
+  bool u = playing;
+  bool h = playing || connected;
+  if (!u && !h) {
+    if (s_hist_pause_start == 0.0) {
+      s_hist_pause_start = now_ms;
+      s_hist_ping_ema = 0.0f;
+      s_hist_fps_ema = 0.0f;
+    }
+    s_hist_last_t = s_hist_pause_start - s_hist_pause_off;
+    return;
+  }
+  if (!force && (now_ms - s_hist_last_sample < 33.0)) return;
+  s_hist_last_sample = now_ms;
+  if (s_hist_pause_start > 0.0) {
+    s_hist_pause_off += now_ms - s_hist_pause_start;
+    s_hist_pause_start = 0.0;
+  }
+  double x_t = now_ms - s_hist_pause_off;
+  s_hist_last_t = x_t;
+
+  float o_ping = h ? (has_pong ? pong_ms : ping_val) : 0.0f;
+  float a_fps = u ? fps_val : 0.0f;
+  if (h && (!isfinite(o_ping) || o_ping < 0.0f)) o_ping = 0.0f;
+  if (u && (!isfinite(a_fps) || a_fps < 0.0f)) a_fps = 0.0f;
+  if (!h) s_hist_ping_ema = 0.0f;
+  if (!u) s_hist_fps_ema = 0.0f;
+  if (h && (!isfinite(s_hist_ping_ema) || s_hist_ping_ema <= 0.0f))
+    s_hist_ping_ema = o_ping;
+  if (!isfinite(s_hist_ping_mad) || s_hist_ping_mad < 1.0f)
+    s_hist_ping_mad = 4.0f;
+  if (u && (!isfinite(s_hist_fps_ema) || s_hist_fps_ema <= 0.0f))
+    s_hist_fps_ema = a_fps;
+
+  float v_ping = 0.0f;
+  if (h) {
+    float g = s_hist_ping_ema;
+    float diff = o_ping - g;
+    float adiff = fabsf(diff);
+    s_hist_ping_mad = 0.95f * s_hist_ping_mad + 0.05f * adiff;
+    float w = fmaxf(4.0f, fminf(14.0f, 1.7f * s_hist_ping_mad));
+    float e = fmaxf(10.0f, 2.3f * w);
+    bool spike_hi = o_ping > g + e;
+    bool spike_lo = o_ping < g - e;
+    s_hist_ping_ema += (adiff <= w ? 0.09f : 0.24f) * diff;
+    v_ping = (spike_hi || spike_lo) ? o_ping : s_hist_ping_ema;
+  }
+
+  float f_fps = 0.0f;
+  if (u) {
+    float diff = a_fps - s_hist_fps_ema;
+    float adiff = fabsf(diff);
+    float j = 2.0f;
+    float y = 2.0f;
+    bool spike_hi = a_fps > s_hist_fps_ema + y;
+    bool spike_lo = a_fps < s_hist_fps_ema - y;
+    s_hist_fps_ema += (adiff <= j ? 0.08f : 0.22f) * diff;
+    f_fps = (spike_hi || spike_lo) ? a_fps : s_hist_fps_ema;
+  }
+
+  int tail = (s_hist_head + s_hist_count) % NTL_HIST_CAP;
+  s_hist_buf[tail].t = x_t;
+  s_hist_buf[tail].ping_v = v_ping;
+  s_hist_buf[tail].fps_v = f_fps;
+  s_hist_buf[tail].has_ping = h ? 1 : 0;
+  s_hist_buf[tail].has_fps = u ? 1 : 0;
+  if (s_hist_count < NTL_HIST_CAP) {
+    s_hist_count++;
+  } else {
+    s_hist_head = (s_hist_head + 1) % NTL_HIST_CAP;
+  }
+
+  while (s_hist_count > 0 &&
+         (x_t - s_hist_buf[s_hist_head].t) > NTL_HIST_WINDOW_MS) {
+    s_hist_head = (s_hist_head + 1) % NTL_HIST_CAP;
+    s_hist_count--;
+  }
+}
+
+static void draw_ntl_histogram(tenv* env) {
+  if (!env || !env->usr || !env->ctx) return;
+  tuser_data* usr = env->usr;
+  game_data* gdata = &usr->gdata;
+  user_settings* usrs = &usr->usrs;
+  ImDrawList* dl = igGetWindowDrawList();
+  if (!dl) return;
+
+  double now_ms = gdata->data.ctm > 0.0 ? gdata->data.ctm
+                                        : (glfwGetTime() * 1000.0);
+  ntl_histogram_record(now_ms, false, 0.0f, false, (!gdata->closed && gdata->ws_opened && gdata->data.follow_view),
+                       (!gdata->closed && gdata->ws_opened), (float)gdata->data.fps,
+                       (float)gdata->data.ping);
+  if (!user_histogram_enabled(usrs)) return;
+
+  float sw = (float)env->ctx->size[0];
+  float sh = (float)env->ctx->size[1];
+  float ui_s = fminf(sw / 1280.0f, sh / 720.0f);
+  if (ui_s < 0.65f) ui_s = 0.65f;
+  if (ui_s > 1.45f) ui_s = 1.45f;
+  float sc = ui_s * ((float)user_histogram_size_pct(usrs) / 100.0f);
+  float box_w = 500.0f * sc;
+  float box_h = 100.0f * sc;
+  if (box_w > sw * 0.96f) {
+    float k = (sw * 0.96f) / box_w;
+    box_w *= k;
+    box_h *= k;
+    sc *= k;
+  }
+  if (box_h > sh * 0.45f) {
+    float k = (sh * 0.45f) / box_h;
+    box_w *= k;
+    box_h *= k;
+    sc *= k;
+  }
+  if (box_w < 120.0f || box_h < 40.0f) return;
+
+  float bx = ((float)user_histogram_pos_x(usrs) / 100.0f) * fmaxf(0.0f, sw - box_w);
+  float by = ((float)user_histogram_pos_y(usrs) / 100.0f) * fmaxf(0.0f, sh - box_h);
+
+  float pad_l = 44.0f * sc;
+  float pad_r = 44.0f * sc;
+  float pad_t = 16.0f * sc;
+  float pad_b = 20.0f * sc;
+  float plot_w = box_w - pad_l - pad_r;
+  float plot_h = box_h - pad_t - pad_b;
+  if (plot_w < 40.0f || plot_h < 20.0f) return;
+
+  int nb = (int)roundf(plot_w);
+  if (nb < 64) nb = 64;
+  if (nb > NTL_HIST_MAX_BUCKETS) nb = NTL_HIST_MAX_BUCKETS;
+
+  static float ping_sum[NTL_HIST_MAX_BUCKETS];
+  static int ping_cnt[NTL_HIST_MAX_BUCKETS];
+  static float fps_sum[NTL_HIST_MAX_BUCKETS];
+  static int fps_cnt[NTL_HIST_MAX_BUCKETS];
+  static float ping_avg[NTL_HIST_MAX_BUCKETS];
+  static float fps_avg[NTL_HIST_MAX_BUCKETS];
+  static uint8_t ping_ok[NTL_HIST_MAX_BUCKETS];
+  static uint8_t fps_ok[NTL_HIST_MAX_BUCKETS];
+
+  for (int i = 0; i < nb; ++i) {
+    ping_sum[i] = 0.0f;
+    ping_cnt[i] = 0;
+    fps_sum[i] = 0.0f;
+    fps_cnt[i] = 0;
+  }
+
+  double ms_per_b = NTL_HIST_WINDOW_MS / (double)nb;
+  double k_now = s_hist_last_t > 0.0 ? s_hist_last_t : now_ms;
+  double c_base = floor(k_now / ms_per_b) - (double)nb + 1.0;
+
+  for (int i = 0; i < s_hist_count; ++i) {
+    const ntl_hist_sample* e = &s_hist_buf[(s_hist_head + i) % NTL_HIST_CAP];
+    if (e->t > k_now) continue;
+    int x = (int)(floor(e->t / ms_per_b) - c_base);
+    if (x < 0 || x >= nb) continue;
+    if (e->has_ping && isfinite(e->ping_v)) {
+      ping_sum[x] += e->ping_v;
+      ping_cnt[x]++;
+    }
+    if (e->has_fps && isfinite(e->fps_v)) {
+      fps_sum[x] += e->fps_v;
+      fps_cnt[x]++;
+    }
+  }
+
+  for (int i = 0; i < nb; ++i) {
+    if (ping_cnt[i] > 0) {
+      ping_avg[i] = ping_sum[i] / (float)ping_cnt[i];
+      ping_ok[i] = 1;
+    } else {
+      ping_ok[i] = 0;
+    }
+    if (fps_cnt[i] > 0) {
+      fps_avg[i] = fps_sum[i] / (float)fps_cnt[i];
+      fps_ok[i] = 1;
+    } else {
+      fps_ok[i] = 0;
+    }
+  }
+
+  float p_min = 1e30f, p_max = -1e30f;
+  float f_min = 1e30f, f_max = -1e30f;
+  bool has_p = false, has_f = false;
+  for (int i = 0; i < nb - 1; ++i) {
+    if (ping_ok[i]) {
+      if (ping_avg[i] < p_min) p_min = ping_avg[i];
+      if (ping_avg[i] > p_max) p_max = ping_avg[i];
+      has_p = true;
+    }
+    if (fps_ok[i]) {
+      if (fps_avg[i] < f_min) f_min = fps_avg[i];
+      if (fps_avg[i] > f_max) f_max = fps_avg[i];
+      has_f = true;
+    }
+  }
+  if (!has_p || !has_f) {
+    for (int i = 0; i < nb; ++i) {
+      if (ping_ok[i]) {
+        if (ping_avg[i] < p_min) p_min = ping_avg[i];
+        if (ping_avg[i] > p_max) p_max = ping_avg[i];
+        has_p = true;
+      }
+      if (fps_ok[i]) {
+        if (fps_avg[i] < f_min) f_min = fps_avg[i];
+        if (fps_avg[i] > f_max) f_max = fps_avg[i];
+        has_f = true;
+      }
+    }
+  }
+
+  if (!has_p) {
+    p_min = 0.0f;
+    p_max = 60.0f;
+  } else {
+    float span = fmaxf(1.0f, p_max - p_min);
+    float pad_lo = fmaxf(1.0f, 0.08f * span);
+    float pad_hi = fmaxf(8.0f, 0.45f * span);
+    p_min = fmaxf(0.0f, p_min - pad_lo);
+    p_max += pad_hi;
+  }
+  f_min = 0.0f;
+  if (!has_f || !isfinite(f_max) || f_max <= f_min) f_max = 60.0f;
+  float p_rng = fmaxf(0.001f, p_max - p_min);
+  float f_rng = fmaxf(0.001f, f_max - f_min);
+
+  ImU32 col_ping = IM_COL32(255, 77, 109, 255);
+  ImU32 col_fps = IM_COL32(0, 229, 255, 255);
+  ImU32 col_time = IM_COL32(255, 255, 255, 158);
+
+  ImDrawList_AddRectFilled(dl, (ImVec2){bx, by}, (ImVec2){bx + box_w, by + box_h},
+                           IM_COL32(0, 0, 0, 115), 4.0f * sc, 0);
+  ImDrawList_AddRect(dl, (ImVec2){bx, by}, (ImVec2){bx + box_w, by + box_h},
+                     IM_COL32(255, 255, 255, 36), 4.0f * sc, 0, 1.0f);
+  ImDrawList_AddRect(dl, (ImVec2){bx + pad_l, by + pad_t},
+                     (ImVec2){bx + pad_l + plot_w, by + pad_t + plot_h},
+                     IM_COL32(255, 255, 255, 31), 0.0f, 0, 1.0f);
+
+  ImFont* font = usr->imgui_data.mono_font[FONT_SIZE_SMALL];
+  float fsize = fmaxf(8.5f, 10.0f * sc);
+  igPushFont(font, fsize);
+
+  for (int r = 0; r <= 4; ++r) {
+    float a = (float)r / 4.0f;
+    float qy = by + pad_t + roundf((1.0f - a) * plot_h);
+    ImU32 gcol = (r == 0 || r == 4) ? IM_COL32(255, 255, 255, 36)
+                                    : IM_COL32(255, 255, 255, 20);
+    ImDrawList_AddLine(dl, (ImVec2){bx + pad_l, qy},
+                       (ImVec2){bx + pad_l + plot_w, qy}, gcol, 1.0f);
+
+    char p_lbl[16], f_lbl[16];
+    snprintf(p_lbl, sizeof p_lbl, "%.0f", p_min + a * (p_max - p_min));
+    snprintf(f_lbl, sizeof f_lbl, "%.0f", f_min + a * (f_max - f_min));
+    ImVec2 psz, fsz;
+    igCalcTextSize(&psz, p_lbl, NULL, false, -1.0f);
+    igCalcTextSize(&fsz, f_lbl, NULL, false, -1.0f);
+    ImDrawList_AddText_FontPtr(dl, font, fsize,
+                               (ImVec2){bx + 4.0f * sc, qy - psz.y * 0.5f},
+                               col_ping, p_lbl, NULL, 0.0f, NULL);
+    ImDrawList_AddText_FontPtr(
+        dl, font, fsize,
+        (ImVec2){bx + box_w - 4.0f * sc - fsz.x, qy - fsz.y * 0.5f},
+        col_fps, f_lbl, NULL, 0.0f, NULL);
+  }
+
+  for (int h = 0; h <= 4; ++h) {
+    float u = (float)h / 4.0f;
+    float hx = bx + pad_l + roundf(u * plot_w);
+    ImDrawList_AddLine(dl, (ImVec2){hx, by + pad_t},
+                       (ImVec2){hx, by + pad_t + plot_h},
+                       IM_COL32(255, 255, 255, 15), 1.0f);
+    int secs = (int)roundf((1.0f - u) * (float)(NTL_HIST_WINDOW_MS / 1000.0));
+    char t_lbl[16];
+    if (secs > 0)
+      snprintf(t_lbl, sizeof t_lbl, "-%ds", secs);
+    else
+      snprintf(t_lbl, sizeof t_lbl, "now");
+    ImVec2 tsz;
+    igCalcTextSize(&tsz, t_lbl, NULL, false, -1.0f);
+    ImDrawList_AddText_FontPtr(
+        dl, font, fsize,
+        (ImVec2){hx - tsz.x * 0.5f, by + box_h - 16.0f * sc},
+        col_time, t_lbl, NULL, 0.0f, NULL);
+  }
+
+  float lw = fmaxf(1.5f, 2.0f * sc);
+  float x_step = plot_w / (float)(nb > 1 ? nb - 1 : 1);
+
+  bool prev_valid = false;
+  ImVec2 prev_pt = {0, 0};
+  for (int i = 0; i < nb; ++i) {
+    if (ping_ok[i]) {
+      float px = bx + pad_l + (float)i * x_step;
+      float py = by + pad_t + (1.0f - (ping_avg[i] - p_min) / p_rng) * plot_h;
+      ImVec2 cur = {px, py};
+      if (prev_valid) ImDrawList_AddLine(dl, prev_pt, cur, col_ping, lw);
+      prev_pt = cur;
+      prev_valid = true;
+    } else {
+      prev_valid = false;
+    }
+  }
+
+  prev_valid = false;
+  for (int i = 0; i < nb; ++i) {
+    if (fps_ok[i]) {
+      float px = bx + pad_l + (float)i * x_step;
+      float py = by + pad_t + (1.0f - (fps_avg[i] - f_min) / f_rng) * plot_h;
+      ImVec2 cur = {px, py};
+      if (prev_valid) ImDrawList_AddLine(dl, prev_pt, cur, col_fps, lw);
+      prev_pt = cur;
+      prev_valid = true;
+    } else {
+      prev_valid = false;
+    }
+  }
+
+  ImDrawList_AddText_FontPtr(dl, font, fsize,
+                             (ImVec2){bx + pad_l + 4.0f * sc, by + 3.0f * sc},
+                             col_ping, "PING", NULL, 0.0f, NULL);
+  ImVec2 fps_hdr_sz;
+  igCalcTextSize(&fps_hdr_sz, "FPS", NULL, false, -1.0f);
+  ImDrawList_AddText_FontPtr(
+      dl, font, fsize,
+      (ImVec2){bx + pad_l + plot_w - 4.0f * sc - fps_hdr_sz.x, by + 3.0f * sc},
+      col_fps, "FPS", NULL, 0.0f, NULL);
+
+  igPopFont();
+}
+
 static void draw_ntl_minimap_quad(ImDrawList* dl, float cx, float cy, float r,
                                   float a0, float a1, ImU32 col) {
   const int segs = 24;
@@ -636,6 +991,7 @@ void ui_overlay(tenv* env) {
     usr->r->global.minimap_opacity = 0;
 
     draw_ntl_minimap(env, mm_x, mm_y, mm_size);
+    draw_ntl_histogram(env);
     if (usrs->minimap_clock)
       draw_clock_minimap(env, mm_x, mm_y, mm_size);
     ntl_team_draw_minimap(env, mm_x, mm_y, mm_size);

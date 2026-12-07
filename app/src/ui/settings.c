@@ -512,6 +512,46 @@ static void draw_cat_camera_map(tenv* env) {
     }
   }
   sec_end();
+
+  sec_begin("Ping & FPS Histogram");
+  bool hist_on = user_histogram_enabled(usrs);
+  if (row_begin("Show Ping & FPS histogram",
+                "hud ntl histogram graph ping fps stats")) {
+    if (igCheckbox("##hist_en", &hist_on))
+      user_set_histogram_enabled(usrs, hist_on);
+  }
+  if (row_begin("Histogram size", "hud ntl histogram size scale")) {
+    igBeginDisabled(!hist_on);
+    int hsz = user_histogram_size_pct(usrs);
+    if (igSliderInt("##hist_sz", &hsz, 50, 200, "%d%%",
+                    ImGuiSliderFlags_AlwaysClamp))
+      user_set_histogram_size_pct(usrs, hsz);
+    igEndDisabled();
+  }
+  if (row_begin("Histogram X position", "hud ntl histogram x horizontal")) {
+    igBeginDisabled(!hist_on);
+    int hx = user_histogram_pos_x(usrs);
+    if (igSliderInt("##hist_x", &hx, 0, 100, "%d%%",
+                    ImGuiSliderFlags_AlwaysClamp))
+      user_set_histogram_pos_x(usrs, hx);
+    igEndDisabled();
+  }
+  if (row_begin("Histogram Y position", "hud ntl histogram y vertical")) {
+    igBeginDisabled(!hist_on);
+    int hy = user_histogram_pos_y(usrs);
+    if (igSliderInt("##hist_y", &hy, 0, 100, "%d%%",
+                    ImGuiSliderFlags_AlwaysClamp))
+      user_set_histogram_pos_y(usrs, hy);
+    igEndDisabled();
+  }
+  if (row_begin("Reset histogram", "hud ntl histogram default")) {
+    if (igButton("Reset##hist_rst", (ImVec2){-1, 0})) {
+      user_set_histogram_size_pct(usrs, 100);
+      user_set_histogram_pos_x(usrs, 1);
+      user_set_histogram_pos_y(usrs, 88);
+    }
+  }
+  sec_end();
 }
 
 static void draw_cat_gameplay(tenv* env) {
@@ -633,6 +673,18 @@ static void draw_cat_graphics(tenv* env) {
     igBeginDisabled(!usrs->ultra_low_graphics);
     igSliderInt("##ulg render scale", &usrs->ulg_render_scale_pct, 50, 100,
                 "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    igEndDisabled();
+  }
+  if (row_begin("Snake style", "ulg snake render mode flat orb skinless texture")) {
+    igBeginDisabled(!usrs->ultra_low_graphics);
+    int ulg_rm = usrs->modes[0].render_mode;
+    if (ulg_rm < 0 || ulg_rm > 3) ulg_rm = 2;
+    if (igCombo_Str_arr("##ulg render mode", &ulg_rm,
+                        (const char*[]){"Texture", "Orb", "Flat", "Skinless"},
+                        4, -1)) {
+      usrs->modes[0].render_mode = ulg_rm;
+      usrs->modes[1].render_mode = ulg_rm;
+    }
     igEndDisabled();
   }
   sec_end();

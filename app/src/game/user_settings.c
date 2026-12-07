@@ -252,6 +252,7 @@ void user_settings_default(user_settings* usr_settings) {
          sizeof usr_settings->ntl_own_tags_reserved);
   user_init_replay_settings(usr_settings);
   user_init_split_render_mode(usr_settings);
+  user_init_histogram_settings(usr_settings);
   usr_settings->shader_cycle_index = -1;
   usr_settings->own_skin_invisible = false;
   usr_settings->zslider_thickness = 1.0f;

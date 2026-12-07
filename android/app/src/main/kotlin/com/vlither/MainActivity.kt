@@ -289,6 +289,10 @@ class MainActivity : Activity() {
                            
 • New option in Vlither chat "Don't show players name in minimap.
 
+• NTL ping and fps histogram added (On it from Settings>Control and map scroll down)
+
+• Now you can choose snake shades in ultra low graphics.
+
 Changes by Lucky.
         """.trimIndent()
 

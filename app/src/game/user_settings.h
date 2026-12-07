@@ -519,6 +519,60 @@ static inline void user_set_split_rm_self(user_settings* u, int mode, int rm) {
   u->ntl_own_tags_reserved[10 + (mode & 1) * 3] = (uint8_t)rm;
 }
 
+#define HISTOGRAM_MARK 0x48
+static inline void user_init_histogram_settings(user_settings* u) {
+  u->ulg_settings_reserved[0] = HISTOGRAM_MARK;
+  u->ulg_settings_reserved[1] = 0;
+  u->ulg_settings_reserved[2] = 100;
+  u->ulg_settings_reserved[3] = 1;
+  u->ulg_settings_reserved[4] = 88;
+}
+static inline bool user_histogram_enabled(const user_settings* u) {
+  return u->ulg_settings_reserved[0] == HISTOGRAM_MARK &&
+         u->ulg_settings_reserved[1] != 0;
+}
+static inline void user_set_histogram_enabled(user_settings* u, bool on) {
+  if (u->ulg_settings_reserved[0] != HISTOGRAM_MARK)
+    user_init_histogram_settings(u);
+  u->ulg_settings_reserved[1] = on ? 1 : 0;
+}
+static inline int user_histogram_size_pct(const user_settings* u) {
+  if (u->ulg_settings_reserved[0] != HISTOGRAM_MARK) return 100;
+  int v = u->ulg_settings_reserved[2];
+  return (v >= 50 && v <= 200) ? v : 100;
+}
+static inline void user_set_histogram_size_pct(user_settings* u, int pct) {
+  if (u->ulg_settings_reserved[0] != HISTOGRAM_MARK)
+    user_init_histogram_settings(u);
+  if (pct < 50) pct = 50;
+  if (pct > 200) pct = 200;
+  u->ulg_settings_reserved[2] = (uint8_t)pct;
+}
+static inline int user_histogram_pos_x(const user_settings* u) {
+  if (u->ulg_settings_reserved[0] != HISTOGRAM_MARK) return 1;
+  int v = u->ulg_settings_reserved[3];
+  return (v >= 0 && v <= 100) ? v : 1;
+}
+static inline void user_set_histogram_pos_x(user_settings* u, int pct) {
+  if (u->ulg_settings_reserved[0] != HISTOGRAM_MARK)
+    user_init_histogram_settings(u);
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  u->ulg_settings_reserved[3] = (uint8_t)pct;
+}
+static inline int user_histogram_pos_y(const user_settings* u) {
+  if (u->ulg_settings_reserved[0] != HISTOGRAM_MARK) return 88;
+  int v = u->ulg_settings_reserved[4];
+  return (v >= 0 && v <= 100) ? v : 88;
+}
+static inline void user_set_histogram_pos_y(user_settings* u, int pct) {
+  if (u->ulg_settings_reserved[0] != HISTOGRAM_MARK)
+    user_init_histogram_settings(u);
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  u->ulg_settings_reserved[4] = (uint8_t)pct;
+}
+
 void user_settings_default(user_settings* usr_settings);
 void read_user_settings(user_settings* usr_settings);
 void save_user_settings(user_settings* usr_settings);
