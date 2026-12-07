@@ -428,10 +428,103 @@ static inline void user_set_look_ahead(user_settings* u, bool on) {
   u->ntl_own_tags_reserved[1] = on ? 1 : 0;
 }
 
+#define REPLAY_SETTINGS_MARK 0x52
+static inline void user_init_replay_settings(user_settings* u) {
+  u->ntl_own_tags_reserved[2] = REPLAY_SETTINGS_MARK;
+  u->ntl_own_tags_reserved[3] = 0;
+  u->ntl_own_tags_reserved[4] = 1;
+  u->ntl_own_tags_reserved[5] = 0;
+  u->ntl_own_tags_reserved[6] = 1;
+}
+static inline bool user_replay_btn_ingame(const user_settings* u) {
+  return u->ntl_own_tags_reserved[2] == REPLAY_SETTINGS_MARK &&
+         u->ntl_own_tags_reserved[3] == 1;
+}
+static inline void user_set_replay_btn_ingame(user_settings* u, bool on) {
+  if (u->ntl_own_tags_reserved[2] != REPLAY_SETTINGS_MARK)
+    user_init_replay_settings(u);
+  u->ntl_own_tags_reserved[3] = on ? 1 : 0;
+}
+static inline bool user_replay_hide_chat(const user_settings* u) {
+  if (u->ntl_own_tags_reserved[2] != REPLAY_SETTINGS_MARK) return true;
+  return u->ntl_own_tags_reserved[4] != 0;
+}
+static inline void user_set_replay_hide_chat(user_settings* u, bool on) {
+  if (u->ntl_own_tags_reserved[2] != REPLAY_SETTINGS_MARK)
+    user_init_replay_settings(u);
+  u->ntl_own_tags_reserved[4] = on ? 1 : 0;
+}
+static inline bool user_replay_hide_info(const user_settings* u) {
+  if (u->ntl_own_tags_reserved[2] != REPLAY_SETTINGS_MARK) return false;
+  return u->ntl_own_tags_reserved[5] != 0;
+}
+static inline void user_set_replay_hide_info(user_settings* u, bool on) {
+  if (u->ntl_own_tags_reserved[2] != REPLAY_SETTINGS_MARK)
+    user_init_replay_settings(u);
+  u->ntl_own_tags_reserved[5] = on ? 1 : 0;
+}
+static inline bool user_replay_zoom_follow(const user_settings* u) {
+  if (u->ntl_own_tags_reserved[2] != REPLAY_SETTINGS_MARK) return true;
+  return u->ntl_own_tags_reserved[6] != 0;
+}
+static inline void user_set_replay_zoom_follow(user_settings* u, bool on) {
+  if (u->ntl_own_tags_reserved[2] != REPLAY_SETTINGS_MARK)
+    user_init_replay_settings(u);
+  u->ntl_own_tags_reserved[6] = on ? 1 : 0;
+}
+
+#define BORDER_IND_MIGRATED_MARK 0x42
+#define SPLIT_RM_MARK 0x53
+static inline void user_init_split_render_mode(user_settings* u) {
+  u->ntl_own_tags_reserved[7] = SPLIT_RM_MARK;
+  u->ntl_own_tags_reserved[8] = 0;
+  u->ntl_own_tags_reserved[9] = 0;
+  u->ntl_own_tags_reserved[10] = 0;
+  u->ntl_own_tags_reserved[11] = 0;
+  u->ntl_own_tags_reserved[12] = 0;
+  u->ntl_own_tags_reserved[13] = 0;
+}
+static inline bool user_split_rm_enabled(const user_settings* u, int mode) {
+  if (u->ntl_own_tags_reserved[7] != SPLIT_RM_MARK) return false;
+  return u->ntl_own_tags_reserved[8 + (mode & 1) * 3] != 0;
+}
+static inline void user_set_split_rm_enabled(user_settings* u, int mode,
+                                             bool on) {
+  if (u->ntl_own_tags_reserved[7] != SPLIT_RM_MARK)
+    user_init_split_render_mode(u);
+  u->ntl_own_tags_reserved[8 + (mode & 1) * 3] = on ? 1 : 0;
+}
+static inline int user_split_rm_enemy(const user_settings* u, int mode) {
+  if (u->ntl_own_tags_reserved[7] != SPLIT_RM_MARK) return 0;
+  int v = u->ntl_own_tags_reserved[9 + (mode & 1) * 3];
+  return (v >= 0 && v <= 3) ? v : 0;
+}
+static inline void user_set_split_rm_enemy(user_settings* u, int mode, int rm) {
+  if (u->ntl_own_tags_reserved[7] != SPLIT_RM_MARK)
+    user_init_split_render_mode(u);
+  if (rm < 0) rm = 0;
+  if (rm > 3) rm = 3;
+  u->ntl_own_tags_reserved[9 + (mode & 1) * 3] = (uint8_t)rm;
+}
+static inline int user_split_rm_self(const user_settings* u, int mode) {
+  if (u->ntl_own_tags_reserved[7] != SPLIT_RM_MARK) return 0;
+  int v = u->ntl_own_tags_reserved[10 + (mode & 1) * 3];
+  return (v >= 0 && v <= 3) ? v : 0;
+}
+static inline void user_set_split_rm_self(user_settings* u, int mode, int rm) {
+  if (u->ntl_own_tags_reserved[7] != SPLIT_RM_MARK)
+    user_init_split_render_mode(u);
+  if (rm < 0) rm = 0;
+  if (rm > 3) rm = 3;
+  u->ntl_own_tags_reserved[10 + (mode & 1) * 3] = (uint8_t)rm;
+}
+
 void user_settings_default(user_settings* usr_settings);
 void read_user_settings(user_settings* usr_settings);
 void save_user_settings(user_settings* usr_settings);
 
 void ensure_bd_client_id(user_settings* usr_settings);
+bool user_settings_is_new_player(void);
+void user_settings_clear_new_player(void);
 
 #endif

@@ -4,7 +4,9 @@
 #include "ntl_tags_atlas_data.h"
 #include "ntl_team.h"
 #include "tag_follow.h"
+#include "local_tags.h"
 #include "tag_cord.h"
+#include "vlither_tags.h"
 #include "ntl_tag_render.h"
 #include "../user.h"
 #include "../android_jni.h"
@@ -1540,7 +1542,15 @@ static bool split_tag_input(const char *text, int *id, char *code,
   return got_id;
 }
 
+bool ntl_tags_has_active(void) {
+  return S.env && S.env->usr && S.env->usr->usrs.ntl_tag_id >= 0;
+}
+
 void ntl_tags_skin_panel(tenv *env) {
+  static int ntl_rep_kind = 0;
+  static int ntl_rep_id = -1;
+  static char ntl_rep_str[200];
+  static bool ntl_open_rep = false;
   if (!env || !env->usr) return;
   user_settings *us = &env->usr->usrs;
   igSeparatorText("NTL tags");
@@ -1656,7 +1666,14 @@ void ntl_tags_skin_panel(tenv *env) {
       snprintf(cmd, sizeof cmd, "%s", typed);
     else
       snprintf(cmd, sizeof cmd, "!tag %d %s", private_id, box_code);
-    ntl_tags_handle_command(cmd);
+    if (vlither_tags_has_active() || local_tags_has_active()) {
+      ntl_rep_kind = 1;
+      strncpy(ntl_rep_str, cmd, sizeof ntl_rep_str - 1);
+      ntl_rep_str[sizeof ntl_rep_str - 1] = 0;
+      ntl_open_rep = true;
+    } else {
+      ntl_tags_handle_command(cmd);
+    }
     memset(cmd, 0, sizeof cmd);
 
     strncpy(private_password, typed, sizeof private_password - 1);
@@ -1722,9 +1739,18 @@ void ntl_tags_skin_panel(tenv *env) {
       if (igIsItemHovered(0))
         igSetTooltip("Tag %d (click to apply)", own_id);
       if (clicked && !S.auth) {
-        S.preview_tag_id = own_id;
-        ntl_tags_request_private_hash(own_id,
-                                      us->ntl_own_tags[i].password_md5);
+        if (vlither_tags_has_active() || local_tags_has_active()) {
+          ntl_rep_kind = 2;
+          ntl_rep_id = own_id;
+          strncpy(ntl_rep_str, us->ntl_own_tags[i].password_md5,
+                  sizeof ntl_rep_str - 1);
+          ntl_rep_str[sizeof ntl_rep_str - 1] = 0;
+          ntl_open_rep = true;
+        } else {
+          S.preview_tag_id = own_id;
+          ntl_tags_request_private_hash(own_id,
+                                        us->ntl_own_tags[i].password_md5);
+        }
       }
     }
   }
@@ -1823,11 +1849,17 @@ void ntl_tags_skin_panel(tenv *env) {
                             (ImVec2){a->u0, a->v0},
                             (ImVec2){a->u1, a->v1},
                             (ImVec4){0, 0, 0, 0}, (ImVec4){1, 1, 1, 1})) {
-            S.preview_tag_id = a->id;
-            if (ntl_tags_is_packet_tag(a->id))
-              ntl_tags_select_public(a->id);
-            else
-              ntl_tags_select_local_private(a->id);
+            if (vlither_tags_has_active() || local_tags_has_active()) {
+              ntl_rep_kind = 3;
+              ntl_rep_id = a->id;
+              ntl_open_rep = true;
+            } else {
+              S.preview_tag_id = a->id;
+              if (ntl_tags_is_packet_tag(a->id))
+                ntl_tags_select_public(a->id);
+              else
+                ntl_tags_select_local_private(a->id);
+            }
           }
           igPopStyleColor(2);
         }
@@ -1835,6 +1867,46 @@ void ntl_tags_skin_panel(tenv *env) {
     }
     ImGuiListClipper_End(clip);
     ImGuiListClipper_destroy(clip);
+  }
+
+  if (ntl_open_rep) {
+    igOpenPopup_Str("Replace active tag?##ntl_rep", 0);
+    ntl_open_rep = false;
+  }
+  if (igBeginPopupModal("Replace active tag?##ntl_rep", NULL,
+                        ImGuiWindowFlags_AlwaysAutoResize)) {
+    igPushTextWrapPos(igGetFontSize() * 20.0f);
+    igTextWrapped(
+        "Your active NTL, Vlither, or Local tag will disappear after applying "
+        "this tag.");
+    igPopTextWrapPos();
+    igSpacing();
+    if (igButton("Apply##ntl_rep_ok", (ImVec2){110.0f, 0})) {
+      vlither_tags_disable();
+      local_tags_clear_active();
+      if (ntl_rep_kind == 1) {
+        ntl_tags_handle_command(ntl_rep_str);
+      } else if (ntl_rep_kind == 2) {
+        S.preview_tag_id = ntl_rep_id;
+        ntl_tags_request_private_hash(ntl_rep_id, ntl_rep_str);
+      } else if (ntl_rep_kind == 3) {
+        S.preview_tag_id = ntl_rep_id;
+        if (ntl_tags_is_packet_tag(ntl_rep_id))
+          ntl_tags_select_public(ntl_rep_id);
+        else
+          ntl_tags_select_local_private(ntl_rep_id);
+      }
+      ntl_rep_kind = 0;
+      ntl_rep_str[0] = 0;
+      igCloseCurrentPopup();
+    }
+    igSameLine(0, 8.0f);
+    if (igButton("Cancel##ntl_rep_no", (ImVec2){110.0f, 0})) {
+      ntl_rep_kind = 0;
+      ntl_rep_str[0] = 0;
+      igCloseCurrentPopup();
+    }
+    igEndPopup();
   }
 }
 

@@ -15,6 +15,7 @@ bool ntl_tags_handle_command(const char *input);
 bool ntl_tags_select_public(int id);
 bool ntl_tags_request_private(int id, const char *password);
 void ntl_tags_disable(void);
+bool ntl_tags_has_active(void);
 void ntl_tags_skin_panel(tenv *env);
 int ntl_tags_preview_id(void);
 void ntl_tags_draw_preview(tenv *env, int id, float head_x, float head_y,

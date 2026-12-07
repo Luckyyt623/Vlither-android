@@ -189,6 +189,7 @@ void android_main(struct android_app* app) {
     DLOG("android_main started");
 
     android_set_files_dir(app->activity->internalDataPath);
+    android_set_external_files_dir(app->activity->externalDataPath);
     DLOG("files_dir: %s", app->activity->internalDataPath);
 
     DLOG("screen orientation mode: %d",

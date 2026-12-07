@@ -203,7 +203,7 @@ object GameAudio {
     // (filesDir/songs) and show up in the list as "user:<file name>".
 
     const val USER_PREFIX = "user:"
-    private const val MAX_USER_SONG_BYTES = 60L * 1024 * 1024
+    private const val MAX_USER_SONG_BYTES = 200L * 1024 * 1024
 
     private fun userDir(c: Context): File = File(c.filesDir, "songs")
 
@@ -269,7 +269,7 @@ object GameAudio {
             null
         } catch (e: Exception) {
             out.delete()
-            if (e.message == "too big") "Song is too big (max 60 MB)" else "Could not copy the song"
+            if (e.message == "too big") "Song is too big (max 200 MB)" else "Could not copy the song"
         }
     }
 

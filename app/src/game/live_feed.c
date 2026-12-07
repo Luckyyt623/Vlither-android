@@ -870,9 +870,49 @@ static void draw_shapes(ImDrawList* draw, float vx, float vy, float zoom,
       float r = s->circle[2] * zoom;
       if (r < 0.5f) continue;
 
+      float view_r = sqrtf(hw * hw + hh * hh) + lw + 32.0f;
       float dc = sqrtf((c.x - hw) * (c.x - hw) + (c.y - hh) * (c.y - hh));
-      if (fabsf(dc - r) > sqrtf(hw * hw + hh * hh) + lw) continue;
-      ImDrawList_AddCircle(draw, c, r, col, 0, lw);
+      if (fabsf(dc - r) > view_r) continue;
+
+      const float tau = 6.28318530718f;
+      if (dc > 1.0f && r > view_r * 0.6f) {
+        float cos_a = (dc * dc + r * r - view_r * view_r) / (2.0f * dc * r);
+        if (cos_a > -1.0f && cos_a < 1.0f) {
+          float base_ang = atan2f(hh - c.y, hw - c.x);
+          float half_ang = acosf(cos_a) + 0.04f;
+          if (half_ang < 3.14159265f) {
+            float arc_len = 2.0f * half_ang * r;
+            int segs = (int)ceilf(arc_len / 3.5f);
+            if (segs < 64) segs = 64;
+            if (segs > 768) segs = 768;
+            ImVec2* b = pts_buf(segs + 1);
+            if (b) {
+              float a0 = base_ang - half_ang;
+              float step = (2.0f * half_ang) / (float)segs;
+              for (int k = 0; k <= segs; ++k) {
+                float a = a0 + step * (float)k;
+                b[k].x = c.x + cosf(a) * r;
+                b[k].y = c.y + sinf(a) * r;
+              }
+              ImDrawList_AddPolyline(draw, b, segs + 1, col, ImDrawFlags_None, lw);
+            }
+            continue;
+          }
+        }
+      }
+      int segs = (int)ceilf((tau * r) / 3.5f);
+      if (segs < 96) segs = 96;
+      if (segs > 768) segs = 768;
+      ImVec2* b = pts_buf(segs);
+      if (b) {
+        float step = tau / (float)segs;
+        for (int k = 0; k < segs; ++k) {
+          float a = step * (float)k;
+          b[k].x = c.x + cosf(a) * r;
+          b[k].y = c.y + sinf(a) * r;
+        }
+        ImDrawList_AddPolyline(draw, b, segs, col, ImDrawFlags_Closed, lw);
+      }
     } else if (s->npts >= 4 && s->pts) {
       int n = s->npts / 2;
       ImVec2* b = pts_buf(n);

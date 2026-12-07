@@ -9,6 +9,7 @@
 #include "../network/net_log.h"
 #include "../user.h"
 #include "../game/vlither_tags.h"
+#include "../game/ntl_replay.h"
 #include "../game/snakey_rain.h"
 #include "../game/lifetime_stats.h"
 #include "../imgui_setup.h"
@@ -420,6 +421,19 @@ static void join_event(tenv *env, int index) {
   join_server_address(env, vlither_event_server_at(index));
 }
 
+/* Joins the replay server for replay `ri` and starts the replay in game. */
+static void start_replay(tenv *env, int ri, const char *fallback_server) {
+  char server[MAX_SERVER_IP_LEN + 1];
+  if (ntl_replay_begin(env, ri, fallback_server, server, sizeof server))
+    join_server_address(env, server);
+}
+
+static void start_community_replay(tenv *env, int ci) {
+  char server[MAX_SERVER_IP_LEN + 1];
+  if (ntl_replay_begin_community(env, ci, server, sizeof server))
+    join_server_address(env, server);
+}
+
 static bool event_find_link(const char *text, char *out, size_t cap) {
   const char *p = text ? strstr(text, "https://") : NULL;
   if (!p) return false;
@@ -595,6 +609,23 @@ static void ntl_event_card(tenv *env, int i, int state, long long now_ms) {
       if (igButton("Copy server", (ImVec2){homepage_px(145.0f), 0}))
         igSetClipboardText(server);
     }
+    if (state == 2) {
+      int ri = ntl_replay_find_for_event(start_ms,
+                                         vlither_ntl_event_game_at(i));
+      if (ri >= 0) {
+        igSpacing();
+        igPushStyleColor_Vec4(ImGuiCol_Button,
+                              (ImVec4){0.62f, 0.30f, 0.10f, 0.95f});
+        if (igButton("Replay", (ImVec2){homepage_px(170.0f), 0}))
+          start_replay(env, ri, server);
+        igPopStyleColor(1);
+        const char *win = ntl_replay_winner_at(ri);
+        if (win[0]) {
+          igSameLine(0, homepage_px(8.0f));
+          igTextColored((ImVec4){1.0f, 0.84f, 0.42f, 1.0f}, "Winner: %s", win);
+        }
+      }
+    }
   }
   igEndChild();
   igPopStyleColor(2);
@@ -603,12 +634,131 @@ static void ntl_event_card(tenv *env, int i, int state, long long now_ms) {
   igPopID();
 }
 
+static void ntl_replays_tab(tenv *env) {
+  static int s_rp_subtab = 0;
+  ntl_replay_community_ensure_loaded();
+  ImGuiStyle *st = igGetStyle();
+  ImVec2 rav;
+  igGetContentRegionAvail(&rav);
+  float sb_w = (rav.x - st->ItemSpacing.x) * 0.5f;
+  if (s_rp_subtab == 0)
+    igPushStyleColor_Vec4(ImGuiCol_Button, (ImVec4){0.62f, 0.30f, 0.10f, 0.95f});
+  if (igButton("Event Replays##rp_st0", (ImVec2){sb_w, 0})) s_rp_subtab = 0;
+  if (s_rp_subtab == 0) igPopStyleColor(1);
+  igSameLine(0, st->ItemSpacing.x);
+  if (s_rp_subtab == 1)
+    igPushStyleColor_Vec4(ImGuiCol_Button, (ImVec4){0.18f, 0.48f, 0.72f, 0.95f});
+  if (igButton("Community Replays##rp_st1", (ImVec2){sb_w, 0})) s_rp_subtab = 1;
+  if (s_rp_subtab == 1) igPopStyleColor(1);
+  igSeparator();
+  if (s_rp_subtab == 0) {
+      igTextWrapped("Watch finished events. Tapping Watch joins the replay server "
+                    "and starts the replay for you only.");
+      if (ntl_replay_count() <= 0) {
+        igTextDisabled("%s", ntl_replay_status());
+      } else {
+        for (int i = 0; i < ntl_replay_count(); ++i) {
+          igPushID_Int(100000 + i);
+          long long t0 = ntl_replay_t0_ms_at(i);
+          char when[64] = "";
+          if (t0 > 0) {
+            time_t sec = (time_t)(t0 / 1000LL);
+            struct tm lt;
+#ifdef _WIN32
+            localtime_s(&lt, &sec);
+#else
+            localtime_r(&sec, &lt);
+#endif
+            strftime(when, sizeof when, "%d %b, %H:%M", &lt);
+          }
+          igTextColored((ImVec4){0.94f, 0.97f, 1.0f, 1.0f}, "%s",
+                        ntl_replay_game_name_at(i));
+          igSameLine(0, homepage_px(10.0f));
+          igTextDisabled("%s  |  %s", when, ntl_replay_node_name_at(i));
+          const char *win = ntl_replay_winner_at(i);
+          int pl = ntl_replay_players_at(i);
+          if (pl > 0 || win[0]) {
+            igTextColored((ImVec4){0.55f, 0.86f, 0.95f, 1.0f}, "Players: %d", pl);
+            if (win[0]) {
+              igSameLine(0, homepage_px(10.0f));
+              igTextColored((ImVec4){1.0f, 0.84f, 0.42f, 1.0f}, "Winner: %s", win);
+            }
+          }
+          igPushStyleColor_Vec4(ImGuiCol_Button,
+                                (ImVec4){0.62f, 0.30f, 0.10f, 0.95f});
+          if (igButton("Watch", (ImVec2){homepage_px(150.0f), 0}))
+            start_replay(env, i, NULL);
+          igPopStyleColor(1);
+          igSeparator();
+          igPopID();
+        }
+      }
+  } else {
+      igTextWrapped("Clips saved by the community on NTL servers. Tapping Watch "
+                    "plays the clip for you only.");
+      if (ntl_replay_community_count() <= 0) {
+        igTextDisabled("%s", ntl_replay_community_status());
+      } else {
+        for (int i = 0; i < ntl_replay_community_count(); ++i) {
+          igPushID_Int(200000 + i);
+          const char *title = ntl_replay_community_title_at(i);
+          const char *name = ntl_replay_community_name_at(i);
+          const char *node = ntl_replay_community_node_at(i);
+          int dur_s = (ntl_replay_community_dur_ms_at(i) + 500) / 1000;
+          int kills = ntl_replay_community_kills_at(i);
+          int deaths = ntl_replay_community_deaths_at(i);
+          bool has_me = ntl_replay_community_has_me_at(i);
+          int slithers = ntl_replay_community_slithers_at(i);
+          if (title[0]) {
+            igTextColored((ImVec4){0.94f, 0.97f, 1.0f, 1.0f}, "%s", title);
+            igTextDisabled("%s  |  %s%s%d s", name, node,
+                           dur_s > 0 ? ", " : "", dur_s);
+          } else {
+            igTextColored((ImVec4){0.94f, 0.97f, 1.0f, 1.0f}, "%s", name);
+            igSameLine(0, homepage_px(10.0f));
+            igTextDisabled("%s%s%d s", node, dur_s > 0 ? ", " : "", dur_s);
+          }
+          if (kills >= 0) {
+            char mline[128];
+            if (has_me && slithers > 0)
+              snprintf(mline, sizeof mline, "%d kill%s, %d death%s - %d slithers",
+                       kills, kills == 1 ? "" : "s", deaths,
+                       deaths == 1 ? "" : "s", slithers);
+            else if (has_me)
+              snprintf(mline, sizeof mline, "%d kill%s, %d death%s", kills,
+                       kills == 1 ? "" : "s", deaths, deaths == 1 ? "" : "s");
+            else if (slithers > 0)
+              snprintf(mline, sizeof mline, "%d kill%s - %d slithers", kills,
+                       kills == 1 ? "" : "s", slithers);
+            else
+              snprintf(mline, sizeof mline, "%d kill%s", kills,
+                       kills == 1 ? "" : "s");
+            igTextColored((ImVec4){0.55f, 0.86f, 0.95f, 1.0f}, "%s", mline);
+          }
+          igPushStyleColor_Vec4(ImGuiCol_Button,
+                                (ImVec4){0.18f, 0.48f, 0.72f, 0.95f});
+          if (igButton("Watch##comm", (ImVec2){homepage_px(150.0f), 0}))
+            start_community_replay(env, i);
+          igPopStyleColor(1);
+          igSeparator();
+          igPopID();
+        }
+      }
+  }
+}
+
 static void ntl_events_section(tenv *env, long long now_ms) {
+  static int s_ev_tab = 0;
+  ntl_replay_ensure_loaded();
   igSpacing();
-  igTextColored((ImVec4){0.45f, 0.88f, 0.70f, 1.0f}, "NTL Events");
+  igTextColored((ImVec4){0.45f, 0.88f, 0.70f, 1.0f}, "Events");
   const int total = vlither_ntl_event_count();
   if (total <= 0) {
     igTextWrapped("%s", vlither_ntl_events_status());
+    /* No events loaded: replays are still watchable. */
+    igSpacing();
+    igTextColored((ImVec4){0.95f, 0.62f, 0.30f, 1.0f}, "Replays");
+    ntl_replays_tab(env);
     return;
   }
   int live = 0, upcoming = 0, past = 0, players = 0, counted = 0;
@@ -649,8 +799,28 @@ static void ntl_events_section(tenv *env, long long now_ms) {
   }
   igSpacing();
 
-  if (igBeginTabBar("##ntl_event_tabs", 0)) {
-    if (igBeginTabItem("Live & Upcoming", NULL, 0)) {
+  {
+    ImGuiStyle *st = igGetStyle();
+    ImVec2 tav;
+    igGetContentRegionAvail(&tav);
+    float tb_w = (tav.x - st->ItemSpacing.x * 2.0f) / 3.0f;
+    if (s_ev_tab == 0)
+      igPushStyleColor_Vec4(ImGuiCol_Button, (ImVec4){0.14f, 0.54f, 0.36f, 0.95f});
+    if (igButton("Live & Upcoming##ev_t0", (ImVec2){tb_w, 0})) s_ev_tab = 0;
+    if (s_ev_tab == 0) igPopStyleColor(1);
+    igSameLine(0, st->ItemSpacing.x);
+    if (s_ev_tab == 1)
+      igPushStyleColor_Vec4(ImGuiCol_Button, (ImVec4){0.22f, 0.36f, 0.58f, 0.95f});
+    if (igButton("Past##ev_t1", (ImVec2){tb_w, 0})) s_ev_tab = 1;
+    if (s_ev_tab == 1) igPopStyleColor(1);
+    igSameLine(0, st->ItemSpacing.x);
+    if (s_ev_tab == 2)
+      igPushStyleColor_Vec4(ImGuiCol_Button, (ImVec4){0.62f, 0.30f, 0.10f, 0.95f});
+    if (igButton("Replays##ev_t2", (ImVec2){tb_w, 0})) s_ev_tab = 2;
+    if (s_ev_tab == 2) igPopStyleColor(1);
+    igSeparator();
+
+    if (s_ev_tab == 0) {
       bool any = false;
       for (int i = 0; i < total; ++i) {
         long long s = vlither_ntl_event_start_at_ms(i);
@@ -658,7 +828,6 @@ static void ntl_events_section(tenv *env, long long now_ms) {
         if (s <= now_ms && e > 0 && now_ms >= e) continue;
         if (s <= now_ms) { ntl_event_card(env, i, 0, now_ms); any = true; }
       }
-
       for (int i = total - 1; i >= 0; --i) {
         if (vlither_ntl_event_start_at_ms(i) > now_ms) {
           ntl_event_card(env, i, 1, now_ms);
@@ -666,9 +835,7 @@ static void ntl_events_section(tenv *env, long long now_ms) {
         }
       }
       if (!any) igTextDisabled("Nothing live or scheduled right now.");
-      igEndTabItem();
-    }
-    if (igBeginTabItem("Past", NULL, 0)) {
+    } else if (s_ev_tab == 1) {
       bool any = false;
       for (int i = 0; i < total; ++i) {
         long long s = vlither_ntl_event_start_at_ms(i);
@@ -679,9 +846,9 @@ static void ntl_events_section(tenv *env, long long now_ms) {
         }
       }
       if (!any) igTextDisabled("No past events yet.");
-      igEndTabItem();
+    } else {
+      ntl_replays_tab(env);
     }
-    igEndTabBar();
   }
 }
 
@@ -741,6 +908,13 @@ void ui_events_panel(tenv *env) {
     if (igButton("Refresh events", (ImVec2){nav_w, 0})) {
       vlither_event_refresh();
       vlither_ntl_events_refresh();
+      ntl_replay_refresh();
+      ntl_replay_community_refresh();
+    }
+    {
+      const char *err = ntl_replay_last_error();
+      if (err && err[0])
+        igTextColored((ImVec4){1.0f, 0.62f, 0.45f, 1.0f}, "Replay: %s", err);
     }
     igSeparator();
 
@@ -1265,8 +1439,7 @@ static void draw_server_list_popup(tenv* env) {
       igBeginChild_Str("##sl_scroll", (ImVec2){server_list_w, server_list_h},
                        ImGuiChildFlags_None, 0);
 
-      bool sorted = !gdata->server_list.pinging &&
-                    gdata->server_list.pings_done > 0;
+      bool sorted = gdata->server_list.pings_done > 0;
 
       for (int j = 0; j < gdata->server_list.count; j++) {
         int i         = sorted ? gdata->server_list.sorted_order[j] : j;
@@ -1576,6 +1749,39 @@ void ui_title_screen(tenv* env) {
   user_settings* usrs = &usr->usrs;
   ImGuiStyle* style = igGetStyle();
   game_data* gdata = &usr->gdata;
+
+  if (!gdata->server_list.fetching && !gdata->server_list.fetched &&
+      !gdata->server_list.fetch_error) {
+    server_list_fetch(env);
+  }
+  server_list_poll(env);
+  if (gdata->server_list.fetched && gdata->server_list.count > 0 &&
+      !gdata->server_list.pinging && gdata->server_list.pings_done == 0) {
+    server_list_start_ping(env);
+  }
+  if (user_settings_is_new_player() && gdata->server_list.pings_done > 0 &&
+      gdata->server_list.count > 0) {
+    int best_idx = -1;
+    int best_ping = 9999;
+    for (int si = 0; si < gdata->server_list.count; ++si) {
+      int sp = gdata->server_list.pings[si];
+      if (sp > 0 && sp < best_ping && gdata->server_list.ips[si][0]) {
+        best_ping = sp;
+        best_idx = si;
+      }
+    }
+    if (best_idx >= 0) {
+      strncpy(usrs->server_address, gdata->server_list.ips[best_idx],
+              MAX_SERVER_IP_LEN);
+      usrs->server_address[MAX_SERVER_IP_LEN] = 0;
+      strncpy(usrs->ipv4, gdata->server_list.ips[best_idx], MAX_SERVER_IP_LEN);
+      usrs->ipv4[MAX_SERVER_IP_LEN] = 0;
+      if (!gdata->server_list.pinging) {
+        save_user_settings(usrs);
+        user_settings_clear_new_player();
+      }
+    }
+  }
 
   apply_homepage_background(env);
 

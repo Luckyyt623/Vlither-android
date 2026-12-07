@@ -21,6 +21,7 @@
 #include "sbot.h"
 #include "lifetime_stats.h"
 #include "ntl_team.h"
+#include "ntl_replay.h"
 #ifdef ANDROID
 #include "../android_jni.h"
 #endif
@@ -81,22 +82,86 @@ static void draw_world_center_marker(tenv* env, float half_width,
       (gdata->data.grd - gdata->data.view_xx) * gdata->data.gsc;
   float screen_y = half_height +
       (gdata->data.grd - gdata->data.view_yy) * gdata->data.gsc;
-  float pulse = 0.5f + 0.5f * sinf((float)igGetTime() * 2.2f);
-  float radius = 22.0f * gdata->data.gsc * (0.94f + pulse * 0.08f);
-  radius = fmaxf(7.0f, fminf(radius, 26.0f));
+  float radius = 64.0f * gdata->data.gsc;
+  if (radius < 6.0f) radius = 6.0f;
+  float stroke = 16.0f * gdata->data.gsc;
+  if (stroke < 2.0f) stroke = 2.0f;
+  float bound = radius + stroke;
 
-  if (screen_x + radius < 0.0f || screen_x - radius > half_width * 2.0f ||
-      screen_y + radius < 0.0f || screen_y - radius > half_height * 2.0f)
+  if (screen_x + bound < 0.0f || screen_x - bound > half_width * 2.0f ||
+      screen_y + bound < 0.0f || screen_y - bound > half_height * 2.0f)
     return;
 
-  int fill_alpha = (int)(22.0f + pulse * 24.0f);
-  int ring_alpha = (int)(105.0f + pulse * 105.0f);
   ImDrawList* draw = igGetWindowDrawList();
   ImVec2 center = {screen_x, screen_y};
   ImDrawList_AddCircleFilled(draw, center, radius,
-                             IM_COL32(255, 24, 38, fill_alpha), 32);
+                             IM_COL32(255, 24, 38, 28), 64);
   ImDrawList_AddCircle(draw, center, radius,
-                       IM_COL32(255, 42, 52, ring_alpha), 32, 2.0f);
+                       IM_COL32(255, 42, 52, 185), 64, stroke);
+}
+
+static void draw_ntl_minimap_quad(ImDrawList* dl, float cx, float cy, float r,
+                                  float a0, float a1, ImU32 col) {
+  const int segs = 24;
+  ImVec2 pts[26];
+  pts[0] = (ImVec2){cx, cy};
+  float step = (a1 - a0) / (float)segs;
+  for (int i = 0; i <= segs; ++i) {
+    float a = a0 + step * (float)i;
+    pts[i + 1] = (ImVec2){cx + cosf(a) * r, cy + sinf(a) * r};
+  }
+  ImDrawList_AddConvexPolyFilled(dl, pts, segs + 2, col);
+}
+
+static void draw_ntl_minimap(tenv* env, float x, float y, float size) {
+  if (!env || !env->usr || size <= 0.0f) return;
+  game_data* gdata = &env->usr->gdata;
+  ImDrawList* dl = igGetWindowDrawList();
+  if (!dl) return;
+
+  float cx = x + size * 0.5f;
+  float cy = y + size * 0.5f;
+  float r = size * 0.45f;
+  const float half_pi = 1.57079632679f;
+
+  ImU32 col_light = IM_COL32(116, 130, 146, 178);
+  ImU32 col_dark = IM_COL32(68, 82, 98, 178);
+  ImU32 col_line = IM_COL32(20, 26, 34, 195);
+
+  draw_ntl_minimap_quad(dl, cx, cy, r, 0.0f, half_pi, col_light);
+  draw_ntl_minimap_quad(dl, cx, cy, r, half_pi, half_pi * 2.0f, col_dark);
+  draw_ntl_minimap_quad(dl, cx, cy, r, half_pi * 2.0f, half_pi * 3.0f, col_light);
+  draw_ntl_minimap_quad(dl, cx, cy, r, half_pi * 3.0f, half_pi * 4.0f, col_dark);
+
+  ImDrawList_AddLine(dl, (ImVec2){cx - r, cy}, (ImVec2){cx + r, cy}, col_line, 1.2f);
+  ImDrawList_AddLine(dl, (ImVec2){cx, cy - r}, (ImVec2){cx, cy + r}, col_line, 1.2f);
+  ImDrawList_AddCircle(dl, (ImVec2){cx, cy}, r, IM_COL32(18, 22, 28, 210), 64, 1.5f);
+
+  int mmsz = gdata->data.mmsz;
+  if (mmsz > 0 && mmsz <= MAX_MINIMAP_SIZE) {
+    float ox = cx - r;
+    float oy = cy - r;
+    float cell = (2.0f * r) / (float)mmsz;
+    ImU32 data_col = IM_COL32(215, 224, 232, 200);
+    for (int row = 0; row < mmsz; ++row) {
+      const uint8_t* row_ptr = gdata->data.mm_data + row * MAX_MINIMAP_SIZE;
+      int col = 0;
+      while (col < mmsz) {
+        if (!row_ptr[col]) {
+          ++col;
+          continue;
+        }
+        int start = col;
+        while (col < mmsz && row_ptr[col]) ++col;
+        float x0 = ox + (float)start * cell;
+        float x1 = ox + (float)col * cell;
+        float y0 = oy + (float)row * cell;
+        float y1 = y0 + cell;
+        ImDrawList_AddRectFilled(dl, (ImVec2){x0, y0}, (ImVec2){x1, y1},
+                                 data_col, 0.0f, 0);
+      }
+    }
+  }
 }
 
 static void draw_clock_minimap(tenv* env, float x, float y, float size) {
@@ -261,6 +326,9 @@ void ui_overlay(tenv* env) {
     cap_hide_controls = hud_override != 0;
   }
 #endif
+  if (ntl_replay_hide_info(env)) {
+    hud_on = false;
+  }
   if (hud_on && !usrs->ntl_stealth_mode) {
     ImGuiStyle* style = igGetStyle();
     float frame_height = igGetFrameHeight();
@@ -565,8 +633,9 @@ void ui_overlay(tenv* env) {
     usr->r->global.minimap_circ[0] = mm_x;
     usr->r->global.minimap_circ[1] = mm_y;
     usr->r->global.minimap_circ[2] = mm_size;
-    usr->r->global.minimap_opacity = 1;
+    usr->r->global.minimap_opacity = 0;
 
+    draw_ntl_minimap(env, mm_x, mm_y, mm_size);
     if (usrs->minimap_clock)
       draw_clock_minimap(env, mm_x, mm_y, mm_size);
     ntl_team_draw_minimap(env, mm_x, mm_y, mm_size);
@@ -621,7 +690,7 @@ void ui_overlay(tenv* env) {
   extern bool g_ctrl_swap_sides;
   g_ctrl_swap_sides = usrs->ctrl_swap_sides;
 
-  if (gdata->data.follow_view || gdata->curr_screen == CONTROLS) {
+  if (gdata->data.follow_view || gdata->curr_screen == CONTROLS || ntl_replay_active()) {
     bool panel_preview = (gdata->curr_screen == CONTROLS);
     ImDrawList* dl  = (gdata->preview_active || panel_preview)
                           ? igGetBackgroundDrawList(igGetMainViewport())
@@ -707,7 +776,8 @@ void ui_overlay(tenv* env) {
 
       if (!mouse_controls_active && gdata->touch_ctrl.tp_tracking &&
           gdata->touch_ctrl.tp_visible &&
-          !usrs->hotkeys[HOTKEY_BOT].active && !usrs->arrow_invisible) {
+          (!usrs->hotkeys[HOTKEY_BOT].active || ntl_replay_active()) &&
+          !usrs->arrow_invisible) {
         float acx = gdata->touch_ctrl.tp_cursor_x;
         float acy = gdata->touch_ctrl.tp_cursor_y;
 
@@ -777,7 +847,7 @@ void ui_overlay(tenv* env) {
       }
     }
 
-    if (!mouse_controls_active && !is_portrait && !cap_hide_controls) {
+    if (!mouse_controls_active && !is_portrait && (!cap_hide_controls || ntl_replay_active())) {
       static float s_boost_a = 0.78f;
       float vfr3 = gdata->data.vfr > 0.0f ? gdata->data.vfr : 1.0f;
       if (boost_on) { s_boost_a += vfr3 * 0.035f; if (s_boost_a > 1.00f) s_boost_a = 1.00f; }
@@ -805,7 +875,7 @@ void ui_overlay(tenv* env) {
 
   }
 
-  if (gdata->data.follow_view || gdata->curr_screen == CONTROLS) {
+  if (gdata->data.follow_view || gdata->curr_screen == CONTROLS || ntl_replay_active()) {
 
     extern float g_zslider_left, g_zslider_top, g_zslider_right, g_zslider_bottom;
     extern float g_zslider_half_h;
@@ -822,7 +892,7 @@ void ui_overlay(tenv* env) {
     g_zslider_horizontal = usrs->zslider_horizontal;
 
     bool preview_controls = (gdata->curr_screen == CONTROLS);
-    if (mouse_controls_active || (usrs->zslider_hidden && !preview_controls)) {
+    if (mouse_controls_active || (usrs->zslider_hidden && !preview_controls && !ntl_replay_active())) {
 
       g_zslider_left = g_zslider_right = g_zslider_top = g_zslider_bottom = 0;
       g_zslider_half_h = 1;
@@ -832,7 +902,7 @@ void ui_overlay(tenv* env) {
       ImDrawList* zdl = (gdata->preview_active || preview_controls)
                               ? igGetBackgroundDrawList(igGetMainViewport())
                               : igGetForegroundDrawList_ViewportPtr(igGetMainViewport());
-      float zopa = cap_hide_controls ? 0.0f : usrs->zslider_opacity;
+      float zopa = (cap_hide_controls && !ntl_replay_active()) ? 0.0f : usrs->zslider_opacity;
       ImU32 track_col = IM_COL32(255, 255, 255, (int)(50  * zopa));
       ImU32 track_brd = IM_COL32(255, 255, 255, (int)(90  * zopa));
       ImU32 thumb_col = IM_COL32(255, 255, 255, (int)(180 * zopa));
@@ -852,6 +922,7 @@ void ui_overlay(tenv* env) {
         gdata->data.ms_zoom *= expf(norm * 4.0f
                                     * usrs->zoom_sensitivity
                                     * usrs->zoom_step);
+        ntl_replay_on_manual_zoom();
         if (gdata->data.ms_zoom > MAX_ZOOM_IN)  gdata->data.ms_zoom = MAX_ZOOM_IN;
         if (gdata->data.ms_zoom < MAX_ZOOM_OUT) gdata->data.ms_zoom = MAX_ZOOM_OUT;
       }

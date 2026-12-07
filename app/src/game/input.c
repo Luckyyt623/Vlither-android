@@ -6,6 +6,7 @@
 
 #include "../user.h"
 #include "ntl_team.h"
+#include "ntl_replay.h"
 #include "oef.h"
 
 bool g_ntl_skin_peek_active = false;
@@ -31,7 +32,7 @@ void input(tenv* env) {
     }
   }
 
-  if (gdata->data.follow_view) {
+  if (gdata->data.follow_view && !ntl_replay_active() && !ntl_replay_panel_open()) {
     int xm;
     int ym;
 
@@ -254,18 +255,26 @@ void input(tenv* env) {
   }
 
 #ifdef ANDROID
-  if (physical_keys_enabled)
+  if (physical_keys_enabled && env->ms->dwheel != 0.0f) {
     gdata->data.ms_zoom *= expf(env->ms->dwheel * usrs->zoom_step);
+    ntl_replay_on_manual_zoom();
+  }
 #else
-  gdata->data.ms_zoom *= expf(env->ms->dwheel * usrs->zoom_step);
+  if (env->ms->dwheel != 0.0f) {
+    gdata->data.ms_zoom *= expf(env->ms->dwheel * usrs->zoom_step);
+    ntl_replay_on_manual_zoom();
+  }
 #endif
 
   if ((physical_keys_enabled && tkeyboard_key_pressed(env->kb, GLFW_KEY_N)) ||
-      (GLFW_KEY_N < 512 && gdata->data.fake_key_pressed[GLFW_KEY_N]))
+      (GLFW_KEY_N < 512 && gdata->data.fake_key_pressed[GLFW_KEY_N])) {
     gdata->data.ms_zoom *= expf(1 * usrs->zoom_step);
-  else if ((physical_keys_enabled && tkeyboard_key_pressed(env->kb, GLFW_KEY_M)) ||
-           (GLFW_KEY_M < 512 && gdata->data.fake_key_pressed[GLFW_KEY_M]))
+    ntl_replay_on_manual_zoom();
+  } else if ((physical_keys_enabled && tkeyboard_key_pressed(env->kb, GLFW_KEY_M)) ||
+             (GLFW_KEY_M < 512 && gdata->data.fake_key_pressed[GLFW_KEY_M])) {
     gdata->data.ms_zoom *= expf(-1 * usrs->zoom_step);
+    ntl_replay_on_manual_zoom();
+  }
 
   gdata->data.ms_zoom =
       GLM_MAX(MAX_ZOOM_OUT, GLM_MIN(gdata->data.ms_zoom, MAX_ZOOM_IN));
@@ -336,6 +345,18 @@ void input(tenv* env) {
                gdata->curr_screen == SETTINGS) {
       gdata->curr_screen = CONTROLS;
     }
+  }
+
+  if (ntl_replay_panel_open() && physical_keys_enabled &&
+      tkeyboard_key_pressed(env->kb, GLFW_KEY_ESCAPE)) {
+    ntl_replay_close_ingame_panel();
+  }
+  if (!typing && physical_keys_enabled && !ntl_replay_busy() &&
+      !ntl_replay_panel_open()) {
+    if (tkeyboard_key_pressed(env->kb, GLFW_KEY_F3))
+      ntl_replay_trigger_quick_clip(env, false);
+    else if (tkeyboard_key_pressed(env->kb, GLFW_KEY_F4))
+      ntl_replay_trigger_quick_clip(env, true);
   }
 
   bool sos_pressed = !typing &&

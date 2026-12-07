@@ -4,6 +4,7 @@
 #include "ntl_team.h"
 #include "ntl_tags.h"
 #include "vlither_tags.h"
+#include "local_tags.h"
 #include "live_feed.h"
 #include "special_skins.h"
 
@@ -400,6 +401,28 @@ static void vl_skinless_center_line(game_data* gdata, int bp, float cx,
   }
 }
 
+static void format_compact_score(int score, char* out, size_t cap) {
+  if (score < 0) score = 0;
+  if (score < 1000) {
+    snprintf(out, cap, "%d", score);
+    return;
+  }
+  static const char* const suffixes[] = {"k", "M", "B"};
+  double val = (double)score / 1000.0;
+  int idx = 0;
+  while (val >= 999.95 && idx < 2) {
+    val /= 1000.0;
+    ++idx;
+  }
+  double rounded = floor(val * 10.0 + 0.5) / 10.0;
+  int whole = (int)rounded;
+  if (fabs(rounded - (double)whole) < 0.05) {
+    snprintf(out, cap, "%d%s", whole, suffixes[idx]);
+  } else {
+    snprintf(out, cap, "%.1f%s", rounded, suffixes[idx]);
+  }
+}
+
 void redraw(tenv* env) {
   tuser_data* usr = env->usr;
   tcontext* ctx = env->ctx;
@@ -421,7 +444,10 @@ void redraw(tenv* env) {
   bool render_shadows = mode->show_shadows || usrs->performance_mode;
   float shadow_k = usrs->snake_shadow_strength[mode_index];
   if (usrs->performance_mode && shadow_k < 0.6f) shadow_k = 0.6f;
-  bool render_food_glow = usrs->food_glow[mode_index] &&
+  bool web_high_gfx = usrs->mode_graphics_preset[mode_index] == 4 &&
+                      !usrs->performance_mode &&
+                      !usrs->ultra_low_graphics;
+  bool render_food_glow = (usrs->food_glow[mode_index] || web_high_gfx) &&
                           !usrs->performance_mode &&
                           !usrs->ultra_low_graphics;
 
@@ -504,8 +530,9 @@ void redraw(tenv* env) {
         fd_renderer_push(usr->r->fdr,
                          &(fd_instance){{fx, fy, d},
                                         (vec4s){c.r, c.g, c.b, fo->fr},
-                                        mode->food_flicker *
-                                            (.5 + .5 * cosf(fo->gfr / 13))});
+                                        (web_high_gfx || mode->food_flicker)
+                                            ? (.5f + .5f * cosf(fo->gfr / 13.0f))
+                                            : 0.0f});
       }
     }
   } else {
@@ -548,8 +575,9 @@ void redraw(tenv* env) {
         fd_renderer_push(usr->r->fdr,
                          &(fd_instance){{fx, fy, d},
                                         (vec4s){c.r, c.g, c.b, fo->fr},
-                                        mode->food_flicker *
-                                            (.5 + .5 * cosf(fo->gfr / 13))});
+                                        (web_high_gfx || mode->food_flicker)
+                                            ? (.5f + .5f * cosf(fo->gfr / 13.0f))
+                                            : 0.0f});
       }
     }
   }
@@ -643,8 +671,10 @@ void redraw(tenv* env) {
         char nk_label_buff[MAX_NICKNAME_LEN + 1 + 24] = {0};
         char score_rep_str[24] = {0};
         const bool nicks_plus = usrs->mode_nicks_plus[mode_index];
+        char compact_score[16];
+        format_compact_score(score, compact_score, sizeof compact_score);
         snprintf(score_rep_str, sizeof score_rep_str,
-                 nicks_plus ? " @%d" : " %d", score);
+                 nicks_plus ? " @%s" : " %s", compact_score);
         snprintf(nk_label_buff, sizeof nk_label_buff, "%s%s", o->nk,
                  score_rep_str);
 
@@ -798,8 +828,12 @@ void redraw(tenv* env) {
         bool is_team_snake = !is_local_snake &&
                              redraw_snake_is_teammate(o, usrs);
         int snake_render_mode = mode->render_mode;
-        if (usrs->mode_high_visibility_skins[mode_index] ||
-            usrs->mode_skinless_peek[mode_index]) {
+        if (user_split_rm_enabled(usrs, mode_index)) {
+          snake_render_mode = is_local_snake
+                                  ? user_split_rm_self(usrs, mode_index)
+                                  : user_split_rm_enemy(usrs, mode_index);
+        } else if (usrs->mode_high_visibility_skins[mode_index] ||
+                   usrs->mode_skinless_peek[mode_index]) {
           if (usrs->mode_skinless_peek[mode_index] &&
               g_ntl_skin_peek_active)
             snake_render_mode = 0;
@@ -810,7 +844,9 @@ void redraw(tenv* env) {
             snake_render_mode = 1;
         }
         float eff_qsm = mode->qsm;
-        if ((snake_render_mode == 1 || snake_render_mode == 2) && eff_qsm > 1.0f)
+        if ((snake_render_mode == 1 || snake_render_mode == 2 ||
+             (web_high_gfx && snake_render_mode == 0)) &&
+            eff_qsm > 1.0f)
           eff_qsm = 1.0f;
         bool orb_tex_ok = usr->r && usr->r->orb_atlas;
 
@@ -1769,7 +1805,8 @@ void redraw(tenv* env) {
               float draw_r = tsz * 1.25f;
               float fix = (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
               float fiy = (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-              float alpha = strength * 2.5f * d2 * a * mr * 0.38f *
+              float hq_boost = web_high_gfx ? 1.18f : 1.0f;
+              float alpha = strength * hq_boost * 2.5f * d2 * a * mr * 0.38f *
                             (0.6f + 0.4f * cosf(j / dj - 1.15f * o->sfr));
               vec3s shc = redraw_boost_color(gdata, o, (int)j, flat_single);
               bst_renderer_push(
@@ -1801,8 +1838,9 @@ void redraw(tenv* env) {
                 float draw_r = tsz * 1.25f;
                 float fix = (tx - gdata->data.view_xx) * gdata->data.gsc + mww2;
                 float fiy = (ty - gdata->data.view_yy) * gdata->data.gsc + mhh2;
-                float alpha = mode->boost_strength * 2.5f * d2 * a * om *
-                              (0.5f + 0.5f * cosf(j / dj - o->sfr));
+                float hq_boost = web_high_gfx ? 1.18f : 1.0f;
+                float alpha = mode->boost_strength * hq_boost * 2.5f * d2 * a *
+                              om * (0.5f + 0.5f * cosf(j / dj - o->sfr));
                 vec3s shc = redraw_boost_color(gdata, o, (int)j, flat_single);
                 bst_renderer_push(
                     usr->r->bsta,
@@ -1936,8 +1974,8 @@ void redraw(tenv* env) {
   igPopFont();
 
   ntl_tags_begin_frame();
+  int tag_snakes_len = tdarray_length(gdata->data.snakes);
   if (usrs->show_tags && !MODE_TAGS_OFF(usrs, mode_index)) {
-    int tag_snakes_len = tdarray_length(gdata->data.snakes);
     for (int i = tag_snakes_len - 1; i >= 0; --i) {
       snake* tagged = &gdata->data.snakes[i];
       if (!tagged->iiv) continue;
@@ -1952,6 +1990,15 @@ void redraw(tenv* env) {
         ntl_tags_draw(env, tagged, tag_alpha, mww2, mhh2);
       if (usrs->show_vlither_tags && tagged->vlither_tag_id >= 0)
         vlither_tags_draw(env, tagged, tag_alpha, mww2, mhh2);
+    }
+  }
+  if (local_tags_has_active()) {
+    for (int i = tag_snakes_len - 1; i >= 0; --i) {
+      snake* tagged = &gdata->data.snakes[i];
+      if (!tagged->iiv || tagged->id != gdata->data.snake_id) continue;
+      float tag_alpha = tagged->alive_amt * (1.0f - tagged->dead_amt);
+      local_tags_draw(env, tagged, tag_alpha, mww2, mhh2);
+      break;
     }
   }
 

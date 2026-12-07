@@ -27,7 +27,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val TAG               = "VlitherMain"
-        private const val CURRENT_VERSION   = "4.8.6"
+        private const val CURRENT_VERSION   = "4.8.7"
         private const val VERSION_URL       = "https://raw.githubusercontent.com/Luckyyt623/Vlither_android/main/version.txt"
         private const val DOWNLOAD_URL_FILE = "https://raw.githubusercontent.com/Luckyyt623/Vlither_android/main/download_url.txt"
 
@@ -263,19 +263,37 @@ class MainActivity : Activity() {
  
                val message = """
                
-   Vlither Android V4.8.6: Quick update
+   Vlither Android V4.8.7
 
-• Custom skin bug fixed
-• Screenshot now has two ways: Fast and Freeze. Freeze keeps the dead snake on screen until the picture is taken.
-• NTL chat tab updated: Teammates tab now shows all online players, same server and other servers. The Minimap tab has only minimap settings.
-• New Logs button beside Battledome. Can't join a server? Tap Download logs and share the file with me.            
+• Replays: you can watch finished event replays and community clips, with play/pause, speed, seek and free camera. The Events page now has a Replays tab, and you can save the last 5 seconds as a GIF or MP4. (Go to event page to find replays,it only some custom servers replays)
+
+• Local tags: a new tab in the skin editor lets you upload your own image as a tag that only you see. Includes a size slider and a 32-tag limit.
+
+• Replace-tag popup: applying a new tag now warns that your active NTL, Vlither or Local tag will be disabled.
+
+• Split render mode: you can set different render modes for enemies and for yourself.
+
+• Copy between modes: a new button copies graphics settings between Normal and Assist.
+
+• Controls: new search box and a Reset All button with confirmation.
                            
+• Settings and Controls screens are fully redesigned with category tabs and card sections.
+
+• The High quality preset is stronger: forced food glow, forced food flicker and a stronger boost glow.
+
+• Ultra Low Graphics now uses Flat render mode.
+
+• The red marker at the map center is now a fixed ring instead of a pulsing one.
+
+• Minimap changed, Now your position dot show arrow.
+                           
+• New option in Vlither chat "Don't show players name in minimap.
 
 Changes by Lucky.
         """.trimIndent()
 
         android.app.AlertDialog.Builder(this)
-            .setTitle("What's New in v4.8.6")
+            .setTitle("What's New in v4.8.7")
             .setMessage(message)
             .setPositiveButton("Got it") { dialog, _ -> dialog.dismiss() }
             .show()

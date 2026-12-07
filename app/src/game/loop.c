@@ -17,6 +17,7 @@
 #include "redraw.h"
 #include "ui_overlay.h"
 #include "lifetime_stats.h"
+#include "ntl_replay.h"
 
 void game_loop(tenv* env) {
   tuser_data* usr = env->usr;
@@ -125,6 +126,7 @@ void game_loop(tenv* env) {
       redraw(env);
 
       if (gdata->curr_screen != SETTINGS) ui_overlay(env);
+      ntl_replay_draw(env);
 
       if (!gdata->closed && gdata->connection &&
           (usrs->hotkeys[HOTKEY_QUIT].active ||
@@ -173,6 +175,9 @@ void game_loop(tenv* env) {
       usr->r->global.minimap_opacity = 0;
 
       gdata->curr_screen = TITLE_SCREEN;
+      /* Leaving or failing an event replay goes back to the events page. */
+      if (ntl_replay_consume_return_to_events())
+        gdata->curr_screen = EVENTS_PANEL;
 
       game_data_reset(env);
       server_poll(env);

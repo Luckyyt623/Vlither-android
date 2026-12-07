@@ -1,5 +1,7 @@
 #include "vlither_tags.h"
 #include "tag_follow.h"
+#include "local_tags.h"
+#include "ntl_tags.h"
 #include "tag_cord.h"
 
 #include "ntl_team.h"
@@ -1152,6 +1154,9 @@ long long vlither_ntl_event_end_at_ms(int i) {
 int vlither_ntl_event_people_at(int i) {
   const vlither_ntl_event *e = ntl_at(i); return e ? e->people : 0;
 }
+int vlither_ntl_event_game_at(int i) {
+  const vlither_ntl_event *e = ntl_at(i); return e ? e->game : -1;
+}
 int vlither_ntl_event_number_at(int i) {
   const vlither_ntl_event *e = ntl_at(i); return e ? (int)e->event_id : -1;
 }
@@ -1284,6 +1289,15 @@ bool vlither_tags_handle_command(const char *input) {
   return true;
 }
 
+bool vlither_tags_has_active(void) {
+  return S.env && S.env->usr && S.env->usr->usrs.vlither_tag_id >= 0;
+}
+
+void vlither_tags_disable(void) {
+  if (!S.env || !S.env->usr) return;
+  if (S.env->usr->usrs.vlither_tag_id >= 0) apply_selected_tag(-1, NULL);
+}
+
 void vlither_tags_skin_panel(tenv *env) {
   if (!env || !env->usr) return;
   user_settings *us = &env->usr->usrs;
@@ -1304,12 +1318,52 @@ void vlither_tags_skin_panel(tenv *env) {
   igInputTextWithHint("##vlither_code", "Code only, for example H123",
                       S.code_input, sizeof S.code_input,
                       ImGuiInputTextFlags_None, NULL, NULL);
-  if (igButton("Activate code", (ImVec2){0, 0}))
-    redeem_code(S.code_input);
+  static char vt_pending_code[64];
+  static bool vt_open_rep = false;
+  if (igButton("Activate code", (ImVec2){0, 0})) {
+    const char *p = S.code_input;
+    while (*p && isspace((unsigned char)*p)) ++p;
+    bool is_off = (*p == 0) || !strcasecmp(p, "off") || !strcasecmp(p, "none") ||
+                  !strcmp(p, "0");
+    if (!is_off && (ntl_tags_has_active() || local_tags_has_active())) {
+      strncpy(vt_pending_code, S.code_input, sizeof vt_pending_code - 1);
+      vt_pending_code[sizeof vt_pending_code - 1] = 0;
+      vt_open_rep = true;
+    } else {
+      redeem_code(S.code_input);
+    }
+  }
   igSameLine(0, -1);
   if (igButton("Disable", (ImVec2){0, 0})) redeem_code("off");
   igSpacing();
   igTextWrapped("Contact Lucky to upload free tags.");
+
+  if (vt_open_rep) {
+    igOpenPopup_Str("Replace active tag?##vt_rep", 0);
+    vt_open_rep = false;
+  }
+  if (igBeginPopupModal("Replace active tag?##vt_rep", NULL,
+                        ImGuiWindowFlags_AlwaysAutoResize)) {
+    igPushTextWrapPos(igGetFontSize() * 20.0f);
+    igTextWrapped(
+        "Your active NTL, Vlither, or Local tag will disappear after applying "
+        "this tag.");
+    igPopTextWrapPos();
+    igSpacing();
+    if (igButton("Apply##vt_rep_ok", (ImVec2){110.0f, 0})) {
+      ntl_tags_disable();
+      local_tags_clear_active();
+      redeem_code(vt_pending_code);
+      vt_pending_code[0] = 0;
+      igCloseCurrentPopup();
+    }
+    igSameLine(0, 8.0f);
+    if (igButton("Cancel##vt_rep_no", (ImVec2){110.0f, 0})) {
+      vt_pending_code[0] = 0;
+      igCloseCurrentPopup();
+    }
+    igEndPopup();
+  }
 }
 
 bool vlither_chat_connected(void) {

@@ -3,7 +3,9 @@
 #include "game/ntl_team.h"
 #include "game/ntl_tags.h"
 #include "game/vlither_tags.h"
+#include "game/local_tags.h"
 #include "game/live_feed.h"
+#include "game/ntl_replay.h"
 #include "game/vlither_ratings.h"
 #include "game/snakey_rain.h"
 #include "ui/skin_editor.h"
@@ -104,18 +106,22 @@ void tinit(tenv* env) {
   ntl_team_init(env);
   ntl_tags_init(env);
   vlither_tags_init(env);
+  local_tags_init(env);
   live_feed_init(env);
   vlither_ratings_init(env);
   snakey_rain_init(env);
+  ntl_replay_init(env);
   DLOG("tinit: game_data_init done");
   DLOG("tinit: complete");
 }
 
 void tdestroy(tenv* env) {
+  ntl_replay_destroy(env);
   ui_key_buttons_destroy(env);
   snakey_rain_destroy(env);
   vlither_ratings_destroy(env);
   live_feed_destroy(env);
+  local_tags_destroy(env);
   vlither_tags_destroy(env);
   ntl_tags_destroy(env);
   ntl_team_destroy(env);
@@ -225,11 +231,14 @@ void trender(tenv* env) {
     ntl_team_update(env);
     ntl_tags_update(env);
     vlither_tags_update(env);
+    local_tags_update(env);
     live_feed_update(env);
     vlither_ratings_update(env);
     snakey_rain_update(env);
+    ntl_replay_update(env);
 
-    if (usr->gdata.curr_screen == PLAYING)
+    if (usr->gdata.curr_screen == PLAYING && !ntl_replay_busy() &&
+        !ntl_replay_panel_open())
       ui_key_buttons(env);
     if (usr->gdata.curr_screen == PLAYING)
       ntl_team_consume_ui_touch(env);
@@ -309,7 +318,8 @@ void trender(tenv* env) {
             !gdata->preview_active);
 #endif
 
-    if (gdata->curr_screen == PLAYING || gdata->curr_screen == SETTINGS)
+    if ((gdata->curr_screen == PLAYING || gdata->curr_screen == SETTINGS) &&
+        !ntl_replay_hide_chat(env))
       ntl_team_draw(env);
     igEnd();
 

@@ -33,9 +33,9 @@ void user_settings_default(user_settings* usr_settings) {
 
   strcpy(usr_settings->version, SETTINGS_VERSION);
 
-  usr_settings->bd_color[0] = 1;
-  usr_settings->bd_color[1] = 0.25f;
-  usr_settings->bd_color[2] = 0.25f;
+  usr_settings->bd_color[0] = 0.80f;
+  usr_settings->bd_color[1] = 0.06f;
+  usr_settings->bd_color[2] = 0.06f;
   usr_settings->laser_color[0] = 0.5f;
   usr_settings->laser_color[1] = 1;
   usr_settings->laser_color[2] = 0.5f;
@@ -250,6 +250,8 @@ void user_settings_default(user_settings* usr_settings) {
   usr_settings->ntl_load_all_tags = false;
   memset(usr_settings->ntl_own_tags_reserved, 0,
          sizeof usr_settings->ntl_own_tags_reserved);
+  user_init_replay_settings(usr_settings);
+  user_init_split_render_mode(usr_settings);
   usr_settings->shader_cycle_index = -1;
   usr_settings->own_skin_invisible = false;
   usr_settings->zslider_thickness = 1.0f;
@@ -272,7 +274,8 @@ void user_settings_default(user_settings* usr_settings) {
   usr_settings->ntl_legacy_option_3 = false;
   usr_settings->ntl_chat_timestamps = true;
   usr_settings->ntl_dynamic_minimap = true;
-  usr_settings->ntl_border_indicator = true;
+  usr_settings->ntl_border_indicator = false;
+  usr_settings->ntl_own_tags_reserved[14] = BORDER_IND_MIGRATED_MARK;
   usr_settings->ntl_skinless_peek = false;
   usr_settings->ntl_own_true_skin = true;
   usr_settings->ntl_team_true_skin = true;
@@ -420,6 +423,10 @@ void ensure_bd_client_id(user_settings* usr_settings) {
   save_user_settings(usr_settings);
 }
 
+static bool g_is_new_player = false;
+bool user_settings_is_new_player(void) { return g_is_new_player; }
+void user_settings_clear_new_player(void) { g_is_new_player = false; }
+
 void write_default_settings(user_settings* usr_settings) {
   user_settings_default(usr_settings);
 
@@ -448,6 +455,7 @@ void read_user_settings(user_settings* usr_settings) {
   FILE* f = OPEN_SETTINGS_FILE("rb");
 
   if (f == NULL) {
+    g_is_new_player = true;
     write_default_settings(usr_settings);
     return;
   }
@@ -808,6 +816,12 @@ void read_user_settings(user_settings* usr_settings) {
   loaded.ntl_chat_timestamps = !!loaded.ntl_chat_timestamps;
   loaded.ntl_dynamic_minimap = !!loaded.ntl_dynamic_minimap;
   loaded.ntl_border_indicator = !!loaded.ntl_border_indicator;
+  bool border_ind_migrated = false;
+  if (loaded.ntl_own_tags_reserved[14] != BORDER_IND_MIGRATED_MARK) {
+    loaded.ntl_border_indicator = false;
+    loaded.ntl_own_tags_reserved[14] = BORDER_IND_MIGRATED_MARK;
+    border_ind_migrated = true;
+  }
   loaded.ntl_skinless_peek = !!loaded.ntl_skinless_peek;
   loaded.ntl_own_true_skin = !!loaded.ntl_own_true_skin;
   loaded.ntl_team_true_skin = !!loaded.ntl_team_true_skin;
@@ -930,6 +944,12 @@ void read_user_settings(user_settings* usr_settings) {
   if (loaded.ntl_own_tags_reserved[0] != LOOK_AHEAD_MARK ||
       loaded.ntl_own_tags_reserved[1] > 1)
     user_set_look_ahead(&loaded, false);
+  if (loaded.ntl_own_tags_reserved[2] != REPLAY_SETTINGS_MARK ||
+      loaded.ntl_own_tags_reserved[3] > 1 ||
+      loaded.ntl_own_tags_reserved[4] > 1 ||
+      loaded.ntl_own_tags_reserved[5] > 1 ||
+      loaded.ntl_own_tags_reserved[6] > 1)
+    user_init_replay_settings(&loaded);
   if (loaded.settings_key < GLFW_KEY_0 || loaded.settings_key > GLFW_KEY_Z)
     loaded.settings_key = GLFW_KEY_O;
   if (loaded.controls_key < GLFW_KEY_0 || loaded.controls_key > GLFW_KEY_Z)
@@ -995,6 +1015,7 @@ void read_user_settings(user_settings* usr_settings) {
   loaded.sr_rotation_enabled = !!loaded.sr_rotation_enabled;
 
   *usr_settings = loaded;
+  if (border_ind_migrated) save_user_settings(usr_settings);
 }
 
 void save_user_settings(user_settings* usr_settings) {

@@ -599,9 +599,9 @@ void server_list_destroy(tenv* env) {
   mg_mgr_free(&gdata->server_list.mgr);
 }
 
-#define PING_BATCH    12
-#define PING_TIMEOUT  7000
-#define PING_SAMPLES  4
+#define PING_BATCH    48
+#define PING_TIMEOUT  1600
+#define PING_SAMPLES  2
 #define PING_BYTE     0x70
 
 typedef struct {
@@ -750,7 +750,7 @@ static void* sl_ping_thread(void* arg) {
       }
       if (all_done) break;
       if (mg_millis() - t0 >= PING_TIMEOUT) break;
-      mg_mgr_poll(&ping_mgr, 50);
+      mg_mgr_poll(&ping_mgr, 10);
     }
 
     for (int j = 0; j < bsz; j++) {
@@ -766,6 +766,28 @@ static void* sl_ping_thread(void* arg) {
     }
 
     mg_mgr_free(&ping_mgr);
+
+    if (!gdata->server_list.ping_stop) {
+      int n2 = gdata->server_list.count;
+      int tmp[256];
+      int lim = n2 < 256 ? n2 : 256;
+      for (int i = 0; i < lim; i++) tmp[i] = i;
+      for (int i = 1; i < lim; i++) {
+        int ki = tmp[i];
+        int kp = gdata->server_list.pings[ki];
+        if (kp <= 0) kp = 9998;
+        int j = i - 1;
+        while (j >= 0) {
+          int jp = gdata->server_list.pings[tmp[j]];
+          if (jp <= 0) jp = 9998;
+          if (jp <= kp) break;
+          tmp[j + 1] = tmp[j];
+          j--;
+        }
+        tmp[j + 1] = ki;
+      }
+      for (int i = 0; i < lim; i++) gdata->server_list.sorted_order[i] = tmp[i];
+    }
   }
 
   if (!gdata->server_list.ping_stop) {

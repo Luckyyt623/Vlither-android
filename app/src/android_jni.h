@@ -18,6 +18,7 @@ bool android_jni_set_screen_orientation_mode(int mode);
 bool android_jni_request_custom_arrow(void);
 bool android_jni_request_profile_image(void);
 bool android_jni_request_custom_background(void);
+bool android_jni_request_local_tag_image(void);
 bool android_jni_request_settings_backup(void);
 /* Saves text as a .txt in Downloads/Vlither (server-joining logs). */
 bool android_jni_save_log_text(const char* text);

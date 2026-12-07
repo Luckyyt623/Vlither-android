@@ -7,6 +7,7 @@
 #include "../user.h"
 #include "../game/ntl_tags.h"
 #include "../game/vlither_tags.h"
+#include "../game/local_tags.h"
 #include "skin_wheel.h"
 #include "../game/special_skins.h"
 
@@ -310,6 +311,8 @@ static void sk_draw_snake(tenv* env, int slot, float cx, float cy, float size,
     int preview_tag_id = ntl_tags_preview_id();
     if (preview_tag_id >= 0)
       ntl_tags_draw_preview(env, preview_tag_id, hx, hy, ang, size / 48.0f);
+    if (local_tags_has_active())
+      local_tags_draw_preview(env, hx, hy, ang, size / 48.0f);
   }
 }
 
@@ -738,11 +741,13 @@ void ui_skin_editor(tenv* env) {
 
       if (s_mode == SK_TAGS) {
         float tab_w = (panel_w - style->WindowPadding.x * 2.0f -
-                       style->ItemSpacing.x) * 0.5f;
+                       style->ItemSpacing.x * 2.0f) / 3.0f;
         igPushStyleVar_Float(ImGuiStyleVar_FrameRounding, frame_h * 0.5f);
         if (igButton("NTL Tags", (ImVec2){tab_w, 0})) s_tags_tab = 0;
         igSameLine(0, -1);
         if (igButton("Vlither Tags", (ImVec2){tab_w, 0})) s_tags_tab = 1;
+        igSameLine(0, -1);
+        if (igButton("Local tags", (ImVec2){tab_w, 0})) s_tags_tab = 2;
         igPopStyleVar(1);
         igSeparator();
       } else if (s_mode == SK_BUILD) {
@@ -758,8 +763,10 @@ void ui_skin_editor(tenv* env) {
       if (s_mode == SK_TAGS) {
         if (s_tags_tab == 0)
           ntl_tags_skin_panel(env);
-        else
+        else if (s_tags_tab == 1)
           vlither_tags_skin_panel(env);
+        else
+          local_tags_skin_panel(env);
       } else if (s_mode == SK_ACCESSORY) {
         sk_accessory_sheet(env, scale, panel_w);
       } else {

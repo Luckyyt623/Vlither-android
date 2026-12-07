@@ -14,6 +14,8 @@ const char *vlither_backend_base_url(void);
 
 bool vlither_tags_handle_command(const char *input);
 void vlither_tags_skin_panel(tenv *env);
+bool vlither_tags_has_active(void);
+void vlither_tags_disable(void);
 void vlither_tags_draw(tenv *env, snake *o, float alpha,
                        float viewport_half_w, float viewport_half_h);
 
@@ -80,6 +82,7 @@ long long vlither_ntl_event_start_at_ms(int index);
 long long vlither_ntl_event_end_at_ms(int index);
 int vlither_ntl_event_people_at(int index);
 int vlither_ntl_event_number_at(int index);
+int vlither_ntl_event_game_at(int index);
 bool vlither_ntl_event_prize_text_at(int index, char *out, size_t cap);
 int vlither_ntl_event_featured(long long now_ms);
 

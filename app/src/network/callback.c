@@ -18,6 +18,7 @@
 #include "../user.h"
 #include "../ui/skin_wheel.h"
 #include "../game/battledome.h"
+#include "../game/ntl_replay.h"
 #ifdef ANDROID
 #include "../android_jni.h"
 #endif
@@ -163,6 +164,15 @@ void got_packet(tenv* env, uint8_t* a, int a_len) {
   user_settings* usrs = &usr->usrs;
   game_data* gdata = &usr->gdata;
   struct mg_connection* c = gdata->connection;
+
+  if (a_len >= 5 && a[0] == 0xF0 && a[1] == 'R' && a[2] == 'P') {
+    ntl_replay_on_packet(env, a, a_len);
+    return;
+  }
+  if (a_len >= 7 && a[2] == 0xF0 && a[3] == 'R' && a[4] == 'P') {
+    ntl_replay_on_packet(env, a + 2, a_len - 2);
+    return;
+  }
 
   char cmd = (char)a[0];
 

@@ -81,6 +81,8 @@ class GameActivity : NativeActivity() {
         private const val SETTINGS_BACKUP_OPEN_REQUEST = 4405
         private const val CUSTOM_BACKGROUND_REQUEST = 4406
         private const val PROFILE_IMAGE_REQUEST = 4407
+        private const val LOCAL_TAG_REQUEST = 4408
+        private const val LOCAL_TAGS_DIR_NAME = "local_tags"
         private const val PROFILE_IMAGE_FILE_NAME = "profile_image"
         private const val PROFILE_IMAGE_SIZE = 256
         private const val SETTINGS_FILE_NAME = "user.dat"
@@ -159,12 +161,25 @@ class GameActivity : NativeActivity() {
             packet[offset + 3] = (value ushr 24).toByte()
         }
 
-        private fun bitmapToRgbaPacket(bitmap: android.graphics.Bitmap): ByteArray? {
-            val width = bitmap.width
-            val height = bitmap.height
-            if (width <= 0 || height <= 0 || width > 4096 || height > 4096) {
+        private fun bitmapToRgbaPacket(srcBitmap: android.graphics.Bitmap): ByteArray? {
+            var bitmap = srcBitmap
+            var width = bitmap.width
+            var height = bitmap.height
+            if (width <= 0 || height <= 0) {
                 bitmap.recycle()
                 return null
+            }
+            val maxDim = 8192
+            if (width > maxDim || height > maxDim) {
+                val scale = minOf(maxDim.toFloat() / width.toFloat(),
+                    maxDim.toFloat() / height.toFloat())
+                val nw = maxOf(1, (width * scale).toInt())
+                val nh = maxOf(1, (height * scale).toInt())
+                val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap, nw, nh, true)
+                if (scaled !== bitmap) bitmap.recycle()
+                bitmap = scaled
+                width = bitmap.width
+                height = bitmap.height
             }
             val count = width * height
             val argb = IntArray(count)
@@ -201,11 +216,15 @@ class GameActivity : NativeActivity() {
         @JvmStatic
         fun decodeImageRgba(activity: Activity, encoded: ByteArray): ByteArray? {
             return try {
-                val bitmap = BitmapFactory.decodeByteArray(encoded, 0, encoded.size)
-                    ?: return null
+                val bitmap = try {
+                    BitmapFactory.decodeByteArray(encoded, 0, encoded.size)
+                } catch (_: OutOfMemoryError) {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    BitmapFactory.decodeByteArray(encoded, 0, encoded.size, opts)
+                } ?: return null
                 bitmapToRgbaPacket(bitmap)
-            } catch (e: Exception) {
-                Log.e(TAG, "Could not decode downloaded image", e)
+            } catch (e: Throwable) {
+                Log.e(TAG, "Could not decode image", e)
                 null
             }
         }
@@ -318,6 +337,23 @@ class GameActivity : NativeActivity() {
                 true
             } catch (e: Exception) {
                 Log.e(TAG, "Could not open custom-background picker", e)
+                false
+            }
+        }
+
+        @JvmStatic
+        fun requestLocalTagImage(activity: Activity): Boolean {
+            return try {
+                activity.runOnUiThread {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                    }
+                    activity.startActivityForResult(intent, LOCAL_TAG_REQUEST)
+                }
+                true
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not open local-tag picker", e)
                 false
             }
         }
@@ -1510,6 +1546,33 @@ class GameActivity : NativeActivity() {
                 filesDir.resolve(CUSTOM_BACKGROUND_FILE_NAME).delete()
                 filesDir.resolve(CUSTOM_BACKGROUND_GIF_DIR_NAME).deleteRecursively()
                 Log.e(TAG, "Could not save custom background", e)
+            }
+            return
+        }
+        if (requestCode == LOCAL_TAG_REQUEST) {
+            if (resultCode != Activity.RESULT_OK) return
+            val uri = data?.data ?: return
+            try {
+                val dir = filesDir.resolve(LOCAL_TAGS_DIR_NAME)
+                if (!dir.exists()) dir.mkdirs()
+                val outFile = dir.resolve("tag_${System.currentTimeMillis()}.img")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            if (total > 64 * 1024 * 1024)
+                                throw IllegalArgumentException("Image exceeds 64 MB")
+                            output.write(buffer, 0, read)
+                        }
+                        output.flush()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not save local tag image", e)
             }
             return
         }

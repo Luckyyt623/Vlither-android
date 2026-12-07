@@ -1345,6 +1345,24 @@ static bool ntl_feed_is_fresh(void) {
          now - S.last_success <= NTL_CONNECTED_GRACE_SECONDS;
 }
 
+static void ntl_draw_own_arrow(ImDrawList *dl, ImVec2 p, float size,
+                               float ang, ImU32 col) {
+  float r = fmaxf(5.5f, size * 1.35f);
+  float ca = cosf(ang), sa = sinf(ang);
+  float px = -sa, py = ca;
+  ImVec2 tip = {p.x + ca * r * 1.25f, p.y + sa * r * 1.25f};
+  ImVec2 left = {p.x - ca * r * 0.75f + px * r * 0.85f,
+                 p.y - sa * r * 0.75f + py * r * 0.85f};
+  ImVec2 notch = {p.x - ca * r * 0.28f, p.y - sa * r * 0.28f};
+  ImVec2 right = {p.x - ca * r * 0.75f - px * r * 0.85f,
+                  p.y - sa * r * 0.75f - py * r * 0.85f};
+  ImDrawList_AddTriangleFilled(dl, tip, left, notch, col);
+  ImDrawList_AddTriangleFilled(dl, tip, notch, right, col);
+  ImVec2 pts[4] = {tip, left, notch, right};
+  ImDrawList_AddPolyline(dl, pts, 4, IM_COL32(0, 0, 0, 235),
+                         ImDrawFlags_Closed, 1.8f);
+}
+
 void ntl_team_draw_minimap(tenv *env, float x, float y, float size) {
   if (!env || !env->usr || size <= 0.0f) return;
   tuser_data *u = env->usr;
@@ -1362,25 +1380,6 @@ void ntl_team_draw_minimap(tenv *env, float x, float y, float size) {
   ImVec2 center = {x + radius, y + radius};
 
   snake *local = local_snake(g);
-  if (local) {
-    float rx = (local->xx - g->data.grd) / world_radius;
-    float ry = (local->yy - g->data.grd) / world_radius;
-    float dist = sqrtf(rx * rx + ry * ry);
-    if (dist > 1.0f) { rx /= dist; ry /= dist; }
-    ImVec2 p = {center.x + rx * map_radius, center.y + ry * map_radius};
-    const char *local_color_name = us->minimap_display_name[0]
-                                       ? us->minimap_display_name
-                                       : us->nickname;
-    ImU32 col = ntl_unique_u32(local_color_name, 0x564c4954u);
-    ntl_draw_marker(dl, p, us->own_marker_size, us->own_marker_shape, col);
-    if (us->minimap_show_own_name && local_color_name[0]) {
-      ImVec2 ts;
-      igCalcTextSize(&ts, local_color_name, NULL, false, -1.0f);
-      ImDrawList_AddText_Vec2(dl,
-          (ImVec2){p.x - ts.x * 0.5f, p.y + us->own_marker_size + 2.0f},
-          col, local_color_name, NULL);
-    }
-  }
 
   if (us->vlither_show_minimap_players && vlither_chat_connected()) {
     int count = vlither_chat_player_count();
@@ -1408,7 +1407,7 @@ void ntl_team_draw_minimap(tenv *env, float x, float y, float size) {
       float rx = (marker_x - g->data.grd) / world_radius;
       float ry = (marker_y - g->data.grd) / world_radius;
       float dist = sqrtf(rx * rx + ry * ry);
-      if (dist > 1.0f) { rx /= dist; ry /= dist; }
+      if (dist > 2.5f) { rx *= 2.5f / dist; ry *= 2.5f / dist; }
       ImVec2 p = {center.x + rx * map_radius, center.y + ry * map_radius};
       const char *color_name = vlither_chat_player_nick(i);
       ImVec4 profile_col = ntl_vlither_profile_color(
@@ -1443,9 +1442,7 @@ void ntl_team_draw_minimap(tenv *env, float x, float y, float size) {
     }
   }
 
-  if (!us->ntl_enabled || !us->ntl_show_teammates || !ntl_feed_is_fresh())
-    return;
-
+  if (us->ntl_enabled && us->ntl_show_teammates && ntl_feed_is_fresh())
   for (int i = 0; i < S.count; ++i) {
     ntl_member *m = &S.members[i];
     if (!same_server(m->srv, us->server_address) ||
@@ -1490,7 +1487,7 @@ void ntl_team_draw_minimap(tenv *env, float x, float y, float size) {
     float rx = (marker_x - g->data.grd) / world_radius;
     float ry = (marker_y - g->data.grd) / world_radius;
     float dist = sqrtf(rx * rx + ry * ry);
-    if (dist > 1.0f) { rx /= dist; ry /= dist; }
+    if (dist > 2.5f) { rx *= 2.5f / dist; ry *= 2.5f / dist; }
     ImVec2 p = {center.x + rx * map_radius, center.y + ry * map_radius};
     const char *clean_name = ntl_clean_name(m->nick);
     ImU32 marker_col = ntl_unique_u32(clean_name, 0x4e544c31u);
@@ -1513,6 +1510,27 @@ void ntl_team_draw_minimap(tenv *env, float x, float y, float size) {
                 IM_COL32(0, 0, 0, 235), name, NULL);
       ImDrawList_AddText_Vec2(dl, text_pos, marker_col, name, NULL);
       igPopFont();
+    }
+  }
+
+  if (local) {
+    float rx = (local->xx - g->data.grd) / world_radius;
+    float ry = (local->yy - g->data.grd) / world_radius;
+    float dist = sqrtf(rx * rx + ry * ry);
+    if (dist > 2.5f) { rx *= 2.5f / dist; ry *= 2.5f / dist; }
+    ImVec2 p = {center.x + rx * map_radius, center.y + ry * map_radius};
+    const char *local_color_name = us->minimap_display_name[0]
+                                       ? us->minimap_display_name
+                                       : us->nickname;
+    ImU32 col = ntl_unique_u32(local_color_name, 0x564c4954u);
+    float look_ang = isfinite(local->eang) ? local->eang : local->ang;
+    ntl_draw_own_arrow(dl, p, us->own_marker_size, look_ang, col);
+    if (us->minimap_show_own_name && local_color_name[0]) {
+      ImVec2 ts;
+      igCalcTextSize(&ts, local_color_name, NULL, false, -1.0f);
+      ImDrawList_AddText_Vec2(dl,
+          (ImVec2){p.x - ts.x * 0.5f, p.y + us->own_marker_size + 4.0f},
+          col, local_color_name, NULL);
     }
   }
 }
@@ -2124,6 +2142,11 @@ void ntl_team_panel(tenv *env) {
     igCheckbox("Show Vlither players", &S.players_open);
     igCheckbox("Show same-server Vlither players on minimap",
                &us->vlither_show_minimap_players);
+    bool hide_map_names = !us->ntl_marker_labels;
+    if (igCheckbox("Don't show players name", &hide_map_names)) {
+      us->ntl_marker_labels = !hide_map_names;
+      save_user_settings(us);
+    }
     igCheckbox("Show FPS & ping in player list##vlither",
                &us->vlither_show_player_stats);
     ntl_draw_friends_zoom_control(us, "##vlither_friends_zoom");
